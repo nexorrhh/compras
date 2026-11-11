@@ -143,8 +143,23 @@ function setTxt(id, v) { const el = document.getElementById(id); if (el) el.text
 // por una diferencia de centavos sería alarmar por ruido de redondeo/
 // negociación normal, no por un desvío real.
 const TOLERANCIA_DESVIO_PCT = 5;
-function veredictoDesvio(desvioUSD, desvioPct) {
+// Cobertura mínima para animarse a dar un veredicto — caso real
+// detectado 2026-11-11 (OT 582): con ~22% de cobertura, "Costo
+// realizado"/"Desvío vs. presupuesto" daban un veredicto "compramos
+// barato" que en realidad solo reflejaba que casi nada de lo comprado
+// tenía precio para comparar (la mayoría se compró sin pasar por
+// Cotizaciones), no un ahorro real. Por debajo de este umbral no se
+// opina — se avisa que falta dato, mismo criterio de "no inventar".
+const COBERTURA_MINIMA_VEREDICTO = 40;
+function veredictoDesvio(desvioUSD, desvioPct, coberturaPct = null) {
   if (desvioPct == null) return { texto: '–', sub: 'Sin presupuesto cargado para comparar', color: '' };
+  if (coberturaPct != null && coberturaPct < COBERTURA_MINIMA_VEREDICTO) {
+    return {
+      texto: '⚪ Dato insuficiente',
+      sub: `Solo ${numFmt(coberturaPct, 0)}% de lo comprado tiene precio de Cotizaciones — el desvío no es confiable todavía`,
+      color: 'var(--muted)',
+    };
+  }
   if (Math.abs(desvioPct) <= TOLERANCIA_DESVIO_PCT) {
     return { texto: '🟡 En línea con el presupuesto', sub: `${fmtMonto(desvioUSD, 'USD')} de diferencia (${desvioPct > 0 ? '+' : ''}${numFmt(desvioPct, 1)}%)`, color: 'var(--yellow)' };
   }
@@ -198,6 +213,30 @@ function cantidadesPresup(it) {
   return { cotiz: Number(it.cant_cotiz || 0), comprado: Number(it.comprado || 0), asig: Number(it.cant_asig || 0), unidad: it.ume || '' };
 }
 
+// Consolida los ítems de una OT (posiblemente agrupada con adicionales,
+// ver 13.3) a una fila por artículo — necesario porque "Cotizado" viene
+// estampado igual en cada N° de OT del grupo (ver kgCotizDedupTotal()
+// más arriba) y no se puede sumar tal cual. `cotiz` se toma UNA sola vez
+// por código (el mayor valor visto); `comprado`/`asig` sí se suman entre
+// todas las filas de ese código, porque esos son datos reales y
+// distintos por cada N° de OT. Usado por calcularPresupuesto()/
+// calcularProyectado() para no inflar el presupuesto de una OT agrupada.
+function consolidarCantidadesPorArticulo(items) {
+  const porCodigo = new Map();
+  for (const it of items) {
+    const c = cantidadesPresup(it);
+    const prev = porCodigo.get(it.cod_articulo);
+    if (!prev) {
+      porCodigo.set(it.cod_articulo, { cod_articulo: it.cod_articulo, cotiz: c.cotiz, comprado: c.comprado, asig: c.asig });
+    } else {
+      if (c.cotiz > prev.cotiz) prev.cotiz = c.cotiz;
+      prev.comprado += c.comprado;
+      prev.asig += c.asig;
+    }
+  }
+  return [...porCodigo.values()];
+}
+
 // Total presupuestado de una OT: suma, por cada artículo con precio
 // cargado, `cantidad cotizada × precio` (la cantidad que Presupuestos
 // dijo que iba a necesitar, en KG o en la unidad nativa del artículo
@@ -208,11 +247,11 @@ function cantidadesPresup(it) {
 // que la cobertura quede visible.
 function calcularPresupuesto(ot, items) {
   let totalUSD = 0, nConPrecio = 0, nSinPrecio = 0;
-  for (const it of items) {
-    const precio = precioPresupArticulo(ot, it.cod_articulo);
+  for (const c of consolidarCantidadesPorArticulo(items)) {
+    const precio = precioPresupArticulo(ot, c.cod_articulo);
     if (precio == null) { nSinPrecio++; continue; }
     nConPrecio++;
-    totalUSD += cantidadesPresup(it).cotiz * precio;
+    totalUSD += c.cotiz * precio;
   }
   return { totalUSD, nConPrecio, nSinPrecio };
 }
@@ -230,11 +269,10 @@ function calcularPresupuesto(ot, items) {
 // un total que parece cerrado sin estarlo.
 function calcularProyectado(ot, items, costoUSD, ahorroUSD) {
   let pendienteUSD = 0, nPendienteConPrecio = 0, nPendienteSinPrecio = 0;
-  for (const it of items) {
-    const c = cantidadesPresup(it);
+  for (const c of consolidarCantidadesPorArticulo(items)) {
     const faltante = c.cotiz - c.comprado - c.asig;
     if (faltante <= 0) continue;
-    const precio = precioPresupArticulo(ot, it.cod_articulo);
+    const precio = precioPresupArticulo(ot, c.cod_articulo);
     if (precio == null) { nPendienteSinPrecio++; continue; }
     nPendienteConPrecio++;
     pendienteUSD += faltante * precio;
@@ -515,12 +553,37 @@ function kgsItem(item) {
   };
 }
 
+// Capataz exporta "Cotizado" (kg_cotiz/cant_cotiz) como un dato A NIVEL
+// DE OBRA completa, no por cada N° de OT — confirmado contra datos
+// reales (2026-11-11, OT 582): 66 de los 69 artículos que comparten la
+// madre y sus 3 adicionales traen el MISMO kg_cotiz, estampado igual en
+// las 4 filas, mientras que Comprado/Asignado sí difieren fila a fila
+// (son transacciones reales por OT). Sumar Cotizado tal cual, una vez
+// por cada N° de OT del grupo (como se hacía antes), infla el
+// presupuesto en kg por un factor igual a la cantidad de OT agrupadas —
+// y con él, todo lo que depende de "Cotizado": Desvío, Presupuestado,
+// Proyectado, el gráfico por rubro y la tabla de desvíos. Por eso
+// Cotizado se cuenta UNA sola vez por artículo (el mayor valor visto,
+// por si alguna vez difiriera levemente) en vez de sumarse por fila.
+function kgCotizDedupTotal(items) {
+  const porCodigo = new Map();
+  for (const it of items) {
+    const v = Number(it.kg_cotiz || 0);
+    if (v === 0) continue;
+    if (v > (porCodigo.get(it.cod_articulo) || 0)) porCodigo.set(it.cod_articulo, v);
+  }
+  let total = 0;
+  for (const v of porCodigo.values()) total += v;
+  return total;
+}
+
 function sumarKg(items) {
   const tot = { cotiz: 0, plan: 0, solic: 0, comprado: 0, asig: 0, recibido: 0, entregado: 0 };
   for (const it of items) {
     const k = kgsItem(it);
     for (const campo of Object.keys(tot)) tot[campo] += k[campo];
   }
+  tot.cotiz = kgCotizDedupTotal(items);
   return { tot };
 }
 
@@ -555,13 +618,26 @@ function kgPorRubro(items, campo = 'comprado') {
 // ver de un vistazo en qué rubros la OT se desvió más. Ver CLAUDE.md
 // sección 13.10 ("Resumen enriquecido").
 function kgPorRubroMulti(items) {
-  const m = new Map();
+  // Cotizado se consolida por artículo antes de sumar por rubro — igual
+  // motivo que kgCotizDedupTotal()/consolidarCantidadesPorArticulo() más
+  // arriba: en una OT con adicionales, el mismo artículo (y su rubro)
+  // repite el mismo kg_cotiz en cada N° de OT del grupo.
+  const porCodigo = new Map();
   for (const it of items) {
     const rubro = it.agrupacion || '(Sin rubro)';
     const k = kgsItem(it);
+    const prev = porCodigo.get(it.cod_articulo);
+    if (!prev) porCodigo.set(it.cod_articulo, { rubro, cotiz: k.cotiz, cubierto: k.comprado + k.asig });
+    else {
+      if (k.cotiz > prev.cotiz) prev.cotiz = k.cotiz;
+      prev.cubierto += k.comprado + k.asig;
+    }
+  }
+  const m = new Map();
+  for (const { rubro, cotiz, cubierto } of porCodigo.values()) {
     const cur = m.get(rubro) || { cotiz: 0, cubierto: 0 };
-    cur.cotiz += k.cotiz;
-    cur.cubierto += k.comprado + k.asig;
+    cur.cotiz += cotiz;
+    cur.cubierto += cubierto;
     m.set(rubro, cur);
   }
   return m;
@@ -595,14 +671,25 @@ function renderBarrasCotizadoVsCubierto(canvasId, items, topN = 8) {
 // no para "corregir" nada acá. `tieneMovimiento()` descarta el ruido de
 // catálogo (ver sección 13.5) antes de comparar.
 function topDesvios(items, topN = 8) {
-  return items
-    .filter(tieneMovimiento)
-    .map(it => {
-      const k = kgsItem(it);
-      const cubierto = k.comprado + k.asig;
-      const desvioKg = cubierto - k.cotiz;
-      const desvioPct = k.cotiz > 0 ? (desvioKg / k.cotiz * 100) : null;
-      return { it, cotiz: k.cotiz, cubierto, desvioKg, desvioPct };
+  // Consolidado por artículo antes de calcular el desvío — en una OT con
+  // adicionales, el mismo artículo aparecería 2-3 veces (una por N° de
+  // OT del grupo) con el mismo Cotizado repetido, mismo motivo que
+  // kgCotizDedupTotal()/kgPorRubroMulti() más arriba.
+  const porCodigo = new Map();
+  for (const it of items.filter(tieneMovimiento)) {
+    const k = kgsItem(it);
+    const prev = porCodigo.get(it.cod_articulo);
+    if (!prev) porCodigo.set(it.cod_articulo, { it, cotiz: k.cotiz, cubierto: k.comprado + k.asig });
+    else {
+      if (k.cotiz > prev.cotiz) prev.cotiz = k.cotiz;
+      prev.cubierto += k.comprado + k.asig;
+    }
+  }
+  return [...porCodigo.values()]
+    .map(f => {
+      const desvioKg = f.cubierto - f.cotiz;
+      const desvioPct = f.cotiz > 0 ? (desvioKg / f.cotiz * 100) : null;
+      return { ...f, desvioKg, desvioPct };
     })
     .filter(f => f.cotiz > 0 || f.cubierto > 0)
     .sort((a, b) => Math.abs(b.desvioKg) - Math.abs(a.desvioKg))
@@ -989,12 +1076,12 @@ function calcularPanoramaCostos(gruposActivos) {
   const porMes = new Map(); // 'YYYY-MM' -> monto USD
 
   for (const [ot, items] of gruposActivos) {
-    const { filas, costoUSD: c, ahorroUSD: a } = calcularCosto(items);
+    const { filas, costoUSD: c, ahorroUSD: a, nValorizados, nSinPrecio, nSinTipoCambio } = calcularCosto(items);
     const presup = calcularPresupuesto(ot, items);
     montoUSD += c;
     ahorroUSD += a;
     if (presup.nConPrecio > 0) nConPresup++; else nSinPresup++;
-    porOT.push({ ot, costoUSD: c, ahorroUSD: a, presup });
+    porOT.push({ ot, costoUSD: c, ahorroUSD: a, presup, nValorizados, nSinPrecio, nSinTipoCambio });
     for (const f of filas) {
       if (f.costoCompradoUSD == null || !f.precioInfo?.fechaCompra) continue;
       const mes = f.precioInfo.fechaCompra.slice(0, 7);
@@ -1004,18 +1091,27 @@ function calcularPanoramaCostos(gruposActivos) {
 
   // El veredicto agregado compara solo las OT que SÍ tienen presupuesto
   // cargado (comparación justa — mezclar OT sin presupuesto inflaría
-  // "lo real" sin su contraparte presupuestada del otro lado).
+  // "lo real" sin su contraparte presupuestada del otro lado). La
+  // cobertura de precio se calcula sobre ese mismo subconjunto, para que
+  // el veredicto se degrade a "dato insuficiente" si la mayoría de esas
+  // OT nunca pasó por Cotizaciones (ver veredictoDesvio()).
   let montoConPresupUSD = 0, ahorroConPresupUSD = 0, presupUSD = 0;
+  let nValorizadosConPresup = 0, nSinPrecioConPresup = 0, nSinTipoCambioConPresup = 0;
   for (const f of porOT) {
     if (f.presup.nConPrecio === 0) continue;
     montoConPresupUSD += f.costoUSD;
     ahorroConPresupUSD += f.ahorroUSD;
     presupUSD += f.presup.totalUSD;
+    nValorizadosConPresup += f.nValorizados;
+    nSinPrecioConPresup += f.nSinPrecio;
+    nSinTipoCambioConPresup += f.nSinTipoCambio;
   }
   const desvioUSD = nConPresup > 0 ? (montoConPresupUSD + ahorroConPresupUSD) - presupUSD : null;
   const desvioPct = (desvioUSD != null && presupUSD > 0) ? (desvioUSD / presupUSD * 100) : null;
+  const totalPreciablesConPresup = nValorizadosConPresup + nSinPrecioConPresup + nSinTipoCambioConPresup;
+  const coberturaPct = totalPreciablesConPresup > 0 ? (nValorizadosConPresup / totalPreciablesConPresup * 100) : null;
 
-  return { montoUSD, presupUSD, nConPresup, nSinPresup, desvioUSD, desvioPct, porOT, porMes };
+  return { montoUSD, presupUSD, nConPresup, nSinPresup, desvioUSD, desvioPct, coberturaPct, porOT, porMes };
 }
 
 function renderEvolucionUSD(canvasId, porMes) {
@@ -1062,14 +1158,16 @@ function renderTablaDesviosOT(tbodyId, porOT, topN = 8) {
       const valorUsado = f.costoUSD + f.ahorroUSD;
       const desvio = valorUsado - f.presup.totalUSD;
       const desvioPct = f.presup.totalUSD > 0 ? (desvio / f.presup.totalUSD * 100) : null;
-      return { ...f, valorUsado, desvio, desvioPct };
+      const totalPreciables = f.nValorizados + f.nSinPrecio + f.nSinTipoCambio;
+      const coberturaPct = totalPreciables > 0 ? (f.nValorizados / totalPreciables * 100) : null;
+      return { ...f, valorUsado, desvio, desvioPct, coberturaPct };
     })
     .sort((a, b) => Math.abs(b.desvioPct ?? 0) - Math.abs(a.desvioPct ?? 0))
     .slice(0, topN);
 
   tbody.innerHTML = filas.length ? filas.map(f => {
     const info = OT_INFO.get(f.ot);
-    const v = veredictoDesvio(f.desvio, f.desvioPct);
+    const v = veredictoDesvio(f.desvio, f.desvioPct, f.coberturaPct);
     return `<tr>
       <td>${escAttr(formatOT(f.ot) || '(Sin OT)')}</td>
       <td style="color:var(--muted);font-size:12px">${escAttr([info?.nombre_proyecto, info?.cliente].filter(Boolean).join(' — ') || '–')}</td>
@@ -1089,7 +1187,7 @@ function renderPanoramaCostosDashboard(gruposActivos) {
     ? `${panorama.nConPresup} de ${panorama.nConPresup + panorama.nSinPresup} OT con presupuesto cargado`
     : 'Ninguna OT tiene precio presupuestado cargado todavía');
 
-  const v = veredictoDesvio(panorama.desvioUSD, panorama.desvioPct);
+  const v = veredictoDesvio(panorama.desvioUSD, panorama.desvioPct, panorama.coberturaPct);
   const vEl = document.getElementById('mrd_k_veredicto');
   if (vEl) { vEl.textContent = v.texto; vEl.style.color = v.color; }
   setTxt('mrd_k_veredicto_sub', v.sub);
@@ -1414,7 +1512,13 @@ function renderResumenOT(items, st) {
     desvioEl.textContent = desvioPct == null ? '–' : `${desvioPct > 0 ? '+' : ''}${desvioPct}%`;
     desvioEl.style.color = desvioPct == null ? '' : (desvioPct > 15 ? 'var(--red)' : (desvioPct < -15 ? 'var(--accent)' : 'var(--green)'));
   }
-  setTxt('mrod_k_desvio_sub', desvioPct == null ? 'sin Cotizado cargado para esta OT' : (desvioPct > 0 ? 'por encima de lo cotizado' : 'dentro de lo cotizado'));
+  // Aclara que es un desvío de CANTIDAD (kg), no de plata — y nombra el
+  // margen de ±15% que decide el color, para que un +12% en verde no se
+  // lea como "no hay desvío" (caso real reportado por el usuario,
+  // 2026-11-11: "+12% ¿por qué en verde? en teoría debería ser rojo").
+  setTxt('mrod_k_desvio_sub', desvioPct == null ? 'sin Cotizado cargado para esta OT'
+    : Math.abs(desvioPct) <= 15 ? 'dentro del margen normal (±15%) — no es un desvío de plata, ver "Costo real" abajo'
+    : desvioPct > 0 ? 'más de 15% por encima de lo cotizado (en kg)' : 'más de 15% por debajo de lo cotizado (en kg)');
 
   // -- Calidad de carga --
   setTxt('mrod_k_items', st.nItems);
@@ -1441,9 +1545,18 @@ function renderResumenOT(items, st) {
     setTxt('mrod_k_costototal', fmtMonto(costoUSD + ahorroUSD, 'USD'));
     setTxt('mrod_k_costokg', tot.comprado > 0 ? `${fmtMonto(costoUSD / tot.comprado, 'USD')}/kg` : '–');
     const totalPreciables = nValorizados + nSinPrecio + nSinTipoCambio;
-    setTxt('mrod_k_cobertura', totalPreciables > 0 ? `${Math.round(nValorizados / totalPreciables * 100)}%` : '–');
+    const coberturaPct = totalPreciables > 0 ? (nValorizados / totalPreciables * 100) : null;
+    setTxt('mrod_k_cobertura', coberturaPct == null ? '–' : `${Math.round(coberturaPct)}%`);
+    const coberturaEl = document.getElementById('mrod_k_cobertura');
+    // Cobertura baja no es un detalle menor — si la mayoría de lo
+    // comprado nunca pasó por Cotizaciones, "Costo real"/"¿Compramos
+    // caro o barato?" de abajo no tienen con qué comparar de verdad
+    // (caso real OT 582, ~22% de cobertura). Se resalta en rojo/amarillo
+    // para que no se lea como un detalle de archivo sin importancia.
+    if (coberturaEl) coberturaEl.style.color = coberturaPct == null ? '' : (coberturaPct < COBERTURA_MINIMA_VEREDICTO ? 'var(--red)' : (coberturaPct < 70 ? 'var(--yellow)' : 'var(--green)'));
     setTxt('mrod_k_cobertura_sub', totalPreciables > 0
       ? `${nValorizados} de ${totalPreciables} ítems` + (nSinTipoCambio ? ` (${nSinTipoCambio} sin T.C. de su fecha)` : '')
+        + (coberturaPct != null && coberturaPct < COBERTURA_MINIMA_VEREDICTO ? ' — muy baja, el costo de abajo es poco representativo' : '')
       : '');
     renderGrupoPorMoneda('mrod_wrap_costorubro', 'Costo comprado por rubro', agruparCostoPor(filas, f => f.it.agrupacion || '(Sin rubro)'), chartColor('--chart-2', '#22c55e'));
     renderGrupoPorMoneda('mrod_wrap_provs', 'Top proveedores (costo comprado)', agruparCostoPor(filas, f => f.precioInfo.proveedor_nombre || '(?)'), chartColor('--chart-1', '#3b82f6'));
@@ -1454,7 +1567,7 @@ function renderResumenOT(items, st) {
     if (presup.nConPrecio > 0) {
       const desvio = valorUsado - presup.totalUSD;
       const desvioPresupPct = presup.totalUSD > 0 ? (desvio / presup.totalUSD * 100) : null;
-      const v = veredictoDesvio(desvio, desvioPresupPct);
+      const v = veredictoDesvio(desvio, desvioPresupPct, coberturaPct);
       if (desviopresupEl) { desviopresupEl.textContent = v.texto; desviopresupEl.style.color = v.color; }
       setTxt('mrod_k_desviopresup_sub', v.sub);
     } else {
@@ -1516,12 +1629,14 @@ function renderCosto() {
     ? `${presup.nConPrecio} de ${presup.nConPrecio + presup.nSinPrecio} ítems con precio cargado`
     : 'Cargá el precio U$S/kg de cada artículo en la pestaña Detalle');
   setTxt('mroc_k_costo', fmtMonto(costoUSD, 'USD'));
+  const totalPreciablesCosto = nValorizados + nSinPrecio + nSinTipoCambio;
+  const coberturaPctCosto = totalPreciablesCosto > 0 ? (nValorizados / totalPreciablesCosto * 100) : null;
   const desviopresupEl = document.getElementById('mroc_k_desviopresup');
   if (presup.nConPrecio > 0) {
     const valorUsado = costoUSD + ahorroUSD;
     const desvioPresup = valorUsado - presup.totalUSD;
     const desvioPresupPct = presup.totalUSD > 0 ? (desvioPresup / presup.totalUSD * 100) : null;
-    const v = veredictoDesvio(desvioPresup, desvioPresupPct);
+    const v = veredictoDesvio(desvioPresup, desvioPresupPct, coberturaPctCosto);
     if (desviopresupEl) { desviopresupEl.textContent = v.texto; desviopresupEl.style.color = v.color; }
     setTxt('mroc_k_desviopresup_sub', v.sub);
   } else {

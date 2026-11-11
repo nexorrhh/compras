@@ -3255,6 +3255,68 @@ grande:
   presentación, sobre todo con las 14 OT que ya tienen presupuesto cargado (sección 13.13) para ver el
   veredicto funcionando con datos reales.
 
+### 13.15 Bug corregido: "Cotizado" se contaba una vez por cada N° de OT del grupo (2026-11-11)
+
+El usuario armó 4 OT de prueba (582, 592, 604, 617) para preparar la presentación al directorio y
+encontró números contradictorios en la 582: "¿por qué tengo presupuestado 212.000 kilogramos y tengo
+cubiertos 69.000 kilos... el desvío menos 68%?... tengo costo realizado comprado $6.000, ahorrado $6.600...
+esta OT fue prácticamente lo mejor que me pasó, porque no estoy gastando nada" — preguntó de dónde salía
+cada número, sospechando (con razón) que algo no cerraba.
+
+**Causa real, verificada contra la base** (no una suposición): Capataz exporta "Cotizado" (`kg_cotiz`/
+`cant_cotiz`) como un dato a nivel de **obra completa**, y lo estampa **igual** en la fila de cada N° de
+OT que pertenece a esa obra, en vez de repartirlo — confirmado con el artículo `CHAP5/8A516G70` en el
+grupo de la OT 582 (madre + 3 adicionales: 585, 586, 607): las 4 filas traen el **mismo**
+`kg_cotiz = 48.824,64 kg`, pero solo la 582 tiene algo comprado (390 kg); 585/586/607 tienen comprado = 0.
+Se repite en **66 de los 69** artículos que comparte el grupo — no es un caso aislado. Comprado/Asignado/
+Solicitado/Recibido/Entregado sí son datos reales y distintos por cada N° de OT (confirmado que difieren
+fila a fila) — el problema es exclusivo de Cotizado.
+
+El módulo, al agrupar "madre + adicionales" (ver 13.3), **sumaba** el `kg_cotiz` de las 4 filas como si
+fueran 4 presupuestos distintos — inflando Cotizado por un factor igual a la cantidad de OT del grupo, y
+con él todo lo que depende de Cotizado: Desvío vs. Cotizado, Presupuestado (USD), Costo proyectado, el
+gráfico "Cotizado vs. Cubierto por rubro" y la tabla "Mayor desvío vs. presupuesto". **Verificado con la
+OT 582 real**: antes del fix, Cotizado = 212.695 kg y Presupuestado = U$S 506.993; después de deduplicar
+por artículo, Cotizado = 70.898 kg y Presupuestado = U$S 168.998 — con esos valores, el Desvío vs.
+Cotizado pasa de -68% a **-2,5%**, coherente con el Avance de compra (101%) que ya estaba bien calculado.
+Solo afecta OT con el badge "+N adicionales" (582, 550, 491, 540, etc.) — 592, 604 y 617 (sin
+adicionales, parte de las mismas 4 OT de prueba) nunca tuvieron este problema.
+
+**Fix**: Cotizado se cuenta **una sola vez por artículo** (el mayor valor visto entre las filas del
+grupo, por si alguna vez difiriera levemente) en vez de sumarse por cada fila/OT —
+`kgCotizDedupTotal()` (para el total en kg de Cards/Resumen) y `consolidarCantidadesPorArticulo()` (para
+`calcularPresupuesto()`/`calcularProyectado()`, que manejan tanto kg como unidad nativa vía
+`cantidadesPresup()`) en `js/modules/materot.js`. `kgPorRubroMulti()` y `topDesvios()` (la tabla "Mayor
+desvío") se reescribieron para consolidar por artículo antes de calcular el desvío, en vez de operar
+fila por fila — si no, un artículo de una OT agrupada aparecía 2-3 veces en esa tabla.
+
+**Segundo problema, independiente del bug**: el usuario también notó que "Costo realizado $6.000 /
+Presupuestado $506.000" se leía como un ahorro enorme, cuando en realidad reflejaba que la mayoría de lo
+comprado en esa OT nunca pasó por una solicitud de Cotizaciones. Verificado: solo **~22%** de los
+artículos del grupo 582 tienen algún precio ganador en Cotizaciones (de cualquier solicitud) — el resto
+se compró probablemente directo por Tango/Nota de Pedido, sin pasar por ese módulo. `veredictoDesvio()`
+ahora recibe un tercer parámetro `coberturaPct` y, si la cobertura es menor al **40%**
+(`COBERTURA_MINIMA_VEREDICTO`), devuelve **"⚪ Dato insuficiente"** en vez de un veredicto "compramos
+barato/caro" — mismo criterio de "no inventar" de siempre, aplicado acá a no opinar sin datos
+suficientes. Se enchufó en los 4 lugares donde se llama `veredictoDesvio()`: Resumen y Costo de cada OT
+puntual, la tabla "⚠️ OT con mayor desvío" y el veredicto agregado del Dashboard — para esto último,
+`calcularPanoramaCostos()` ahora también agrega `nValorizados/nSinPrecio/nSinTipoCambio` por OT. El KPI
+"Cobertura de precio" (Resumen) también se colorea (rojo <40%, amarillo <70%, verde ≥70%) y su subtítulo
+avisa "muy baja, el costo de abajo es poco representativo" cuando corresponde — antes era un número
+plano, fácil de pasar por alto al lado de números que parecían una buena noticia.
+
+**Claridad adicional, pedida explícitamente tras ver los otros 3 casos de prueba (592/604/617, sin el
+bug de arriba)**: el usuario interpretaba "Avance de compra 108%"/"Desvío +12% en verde" como errores —
+no lo eran, pero la redacción no ayudaba. Dos aclaraciones agregadas a la UI (sin cambiar ningún cálculo):
+- **"Avance de compra"** suma el subtítulo fijo "% de lo Solicitado ya cubierto (no del presupuesto)" —
+  se mide contra lo que Ingeniería pidió, no contra Cotizado, por eso puede superar 100%.
+- **"Desvío vs. Cotizado"** pasó a llamarse **"Desvío de cantidad vs. Cotizado (kg)"**, y su subtítulo
+  ahora nombra el margen de tolerancia (±15%, el mismo de siempre — ver `renderResumenOT()`) en vez de
+  solo decir "por encima"/"dentro" — un +12% caía dentro del margen normal, pero sin decir "±15%" se leía
+  como "no hay desvío". El subtítulo también aclara "no es un desvío de plata, ver 'Costo real' abajo" —
+  el usuario conflaba un desvío de **kilos** (más o menos material usado que lo cotizado) con un desvío
+  de **precio** ($/kg más caro o barato), que es un cálculo totalmente aparte (la sección Costo).
+
 ## 14. Módulo: Consolidado de Compras `[DETALLADO]`
 
 Pedido explícito del usuario (2026-10-15), mirando a mano la hoja "Consolidado" que ya arma el informe
@@ -3493,6 +3555,17 @@ Ya decidido al fusionar el módulo OT con Materiales OT (2026-11-06):
   ejecutivo, no un valor crudo de diagnóstico — ver 13.14.
 - [x] `esOT1()` (el cajón "OT1" que el módulo viejo excluía del desglose) no se portó — no se detectó
   ese mismo patrón en los datos reales de Materiales OT todavía, queda como TBD si aparece.
+
+Ya decidido al corregir el bug de Cotizado duplicado en OT agrupadas (2026-11-11):
+- [x] Cotizado se cuenta una sola vez por artículo (no por cada N° de OT del grupo) — verificado contra
+  datos reales (OT 582: 66 de 69 artículos compartidos con sus 3 adicionales traían el mismo `kg_cotiz`
+  repetido) antes de dar el fix por bueno, ver sección 13.15.
+- [x] Umbral de cobertura mínima para el veredicto "¿Compramos caro o barato?": **40%** — por debajo,
+  "⚪ Dato insuficiente" en vez de opinar sin datos. El usuario aprobó el plan completo (bug + los 3
+  cambios de claridad) de una sola vez, sin objetar el número puntual — queda documentado acá por si en
+  el futuro conviene ajustarlo con un caso real.
+- [x] "Avance de compra"/"Desvío vs. Cotizado" se aclaran con texto, no se cambia el cálculo ni el
+  margen de ±15% ya existente — el usuario no pidió cambiar el umbral, solo entender de dónde salía.
 
 Ya decidido al agregar la nota aclaratoria a Notas de Pedido (2026-11-06):
 - [x] **Sí se imprime en el PDF** (no es información solo interna como "Adjuntos") — preguntado
