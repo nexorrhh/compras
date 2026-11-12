@@ -3317,6 +3317,15 @@ no lo eran, pero la redacción no ayudaba. Dos aclaraciones agregadas a la UI (s
   el usuario conflaba un desvío de **kilos** (más o menos material usado que lo cotizado) con un desvío
   de **precio** ($/kg más caro o barato), que es un cálculo totalmente aparte (la sección Costo).
 
+**KPI "Solicitado (Ingeniería)" agregado al grupo "📦 Avance físico (kg)"** (mismo día, viendo el
+resumen en pantalla con el fix ya aplicado): "Avance de compra" se calcula contra Solicitado (ver
+arriba), pero ese número **no se mostraba en ningún lado** del Resumen — solo se podía inferir
+dividiendo Cubierto por el % de avance. Se agregó una tarjeta más, entre Cotizado y Cubierto
+(`mrod_k_solic` en `index.html`/`renderResumenOT()`), con `tot.solic` tal cual ya lo calculaba
+`sumarKg()` — no hizo falta ningún cálculo nuevo, Solicitado nunca tuvo el problema de duplicado entre
+OT/adicionales (ver 13.15: a diferencia de Cotizado, `kg_solic` sí difiere fila a fila, es un dato real
+por cada N° de OT).
+
 ## 14. Módulo: Consolidado de Compras `[DETALLADO]`
 
 Pedido explícito del usuario (2026-10-15), mirando a mano la hoja "Consolidado" que ya arma el informe

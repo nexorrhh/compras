@@ -1501,6 +1501,7 @@ function renderResumenOT(items, st) {
 
   // -- Avance físico (kg) --
   setTxt('mrod_k_cotiz', `${numFmt(tot.cotiz)} kg`);
+  setTxt('mrod_k_solic', `${numFmt(tot.solic)} kg`);
   setTxt('mrod_k_cubierto', `${numFmt(cubierto)} kg`);
   const avancePct = tot.solic > 0 ? Math.round(cubierto / tot.solic * 100) : null;
   setTxt('mrod_k_avance', avancePct == null ? '–' : `${avancePct}%`);
