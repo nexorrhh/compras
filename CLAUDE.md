@@ -3326,6 +3326,26 @@ dividiendo Cubierto por el % de avance. Se agregó una tarjeta más, entre Cotiz
 OT/adicionales (ver 13.15: a diferencia de Cotizado, `kg_solic` sí difiere fila a fila, es un dato real
 por cada N° de OT).
 
+**"Presupuestado (USD)" también puede estar incompleto — mismo día** (el usuario, mirando la 582 con
+el fix ya aplicado: "¿este dato de plata está bien? ¿es eso lo presupuestado? tan por encima estuvimos
+no creo"): el subtítulo ya decía "66 de 184 ítems con precio cargado", pero nada llamaba la atención
+sobre que **118 de esos 184 artículos (64%) no tienen NINGÚN precio presupuestado cargado** — así que
+U$S 168.997,77 no es "el presupuesto de la OT", es la suma de los únicos 66 artículos que sí tienen
+precio del PDF cargado (ver 13.13: carga puntual vía API, 2026-11-05) — el total real, si se cargaran
+los 118 restantes, casi seguro sería mayor. Es un problema de cobertura **independiente** del de "Costo
+real" (21% de cobertura ahí, por el lado de Cotizaciones) — los dos lados de la comparación pueden
+estar incompletos por separado, y antes solo el de Costo real bloqueaba el veredicto.
+
+- `peorCobertura(...)` (nueva función en `js/modules/materot.js`) toma el mínimo entre varias coberturas
+  (ignorando `null`) — el veredicto "¿Compramos caro o barato?" ahora usa `peorCobertura(coberturaCosto,
+  coberturaPresupuesto)` en los 4 lugares donde se llama `veredictoDesvio()` (Resumen, Costo, tabla
+  "⚠️ OT con mayor desvío" y el veredicto agregado del Dashboard — `calcularPanoramaCostos()` ahora
+  también agrega `nArticulosPresupConPrecio`/`nArticulosPresupSinPrecio` entre las OT con presupuesto).
+- El subtítulo de "Presupuestado (USD)" (Resumen y Costo) se pinta en rojo y agrega
+  "— incompleto, el total real probablemente sea mayor" cuando la cobertura de ese lado también cae
+  debajo del mismo 40% (`COBERTURA_MINIMA_VEREDICTO`) — mismo umbral que ya usaba "Cobertura de precio",
+  para no inventar un segundo criterio.
+
 ## 14. Módulo: Consolidado de Compras `[DETALLADO]`
 
 Pedido explícito del usuario (2026-10-15), mirando a mano la hoja "Consolidado" que ya arma el informe

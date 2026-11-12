@@ -151,6 +151,18 @@ const TOLERANCIA_DESVIO_PCT = 5;
 // Cotizaciones), no un ahorro real. Por debajo de este umbral no se
 // opina — se avisa que falta dato, mismo criterio de "no inventar".
 const COBERTURA_MINIMA_VEREDICTO = 40;
+// La peor (más baja) de varias coberturas — el veredicto no debe confiar en
+// un desvío si CUALQUIERA de los dos lados de la comparación tiene poca
+// cobertura, no solo "Costo real". Caso real OT 582 (2026-11-12): además
+// del 21% de cobertura en Costo real, "Presupuestado" solo tenía precio
+// cargado para 66 de 184 artículos (36%) — un total parcial que el usuario
+// podía confundir con "el presupuesto completo de la OT". Los `null` (sin
+// ese lado de la comparación todavía) se ignoran, no cuentan como "0%".
+function peorCobertura(...pcts) {
+  const validos = pcts.filter(p => p != null);
+  return validos.length ? Math.min(...validos) : null;
+}
+
 function veredictoDesvio(desvioUSD, desvioPct, coberturaPct = null) {
   if (desvioPct == null) return { texto: '–', sub: 'Sin presupuesto cargado para comparar', color: '' };
   if (coberturaPct != null && coberturaPct < COBERTURA_MINIMA_VEREDICTO) {
@@ -1097,6 +1109,7 @@ function calcularPanoramaCostos(gruposActivos) {
   // OT nunca pasó por Cotizaciones (ver veredictoDesvio()).
   let montoConPresupUSD = 0, ahorroConPresupUSD = 0, presupUSD = 0;
   let nValorizadosConPresup = 0, nSinPrecioConPresup = 0, nSinTipoCambioConPresup = 0;
+  let nArticulosPresupConPrecio = 0, nArticulosPresupSinPrecio = 0;
   for (const f of porOT) {
     if (f.presup.nConPrecio === 0) continue;
     montoConPresupUSD += f.costoUSD;
@@ -1105,11 +1118,20 @@ function calcularPanoramaCostos(gruposActivos) {
     nValorizadosConPresup += f.nValorizados;
     nSinPrecioConPresup += f.nSinPrecio;
     nSinTipoCambioConPresup += f.nSinTipoCambio;
+    nArticulosPresupConPrecio += f.presup.nConPrecio;
+    nArticulosPresupSinPrecio += f.presup.nSinPrecio;
   }
   const desvioUSD = nConPresup > 0 ? (montoConPresupUSD + ahorroConPresupUSD) - presupUSD : null;
   const desvioPct = (desvioUSD != null && presupUSD > 0) ? (desvioUSD / presupUSD * 100) : null;
   const totalPreciablesConPresup = nValorizadosConPresup + nSinPrecioConPresup + nSinTipoCambioConPresup;
-  const coberturaPct = totalPreciablesConPresup > 0 ? (nValorizadosConPresup / totalPreciablesConPresup * 100) : null;
+  const coberturaCostoPct = totalPreciablesConPresup > 0 ? (nValorizadosConPresup / totalPreciablesConPresup * 100) : null;
+  // Cobertura del lado "Presupuestado" — el PDF/precio cargado puede cubrir
+  // solo una parte de los artículos de la OT (ver 13.15, caso real OT 582:
+  // 66 de 184). El veredicto agregado no debe confiar en el desvío si
+  // CUALQUIERA de los dos lados de la comparación está incompleto.
+  const totalArticulosPresup = nArticulosPresupConPrecio + nArticulosPresupSinPrecio;
+  const coberturaPresupPct = totalArticulosPresup > 0 ? (nArticulosPresupConPrecio / totalArticulosPresup * 100) : null;
+  const coberturaPct = peorCobertura(coberturaCostoPct, coberturaPresupPct);
 
   return { montoUSD, presupUSD, nConPresup, nSinPresup, desvioUSD, desvioPct, coberturaPct, porOT, porMes };
 }
@@ -1159,7 +1181,10 @@ function renderTablaDesviosOT(tbodyId, porOT, topN = 8) {
       const desvio = valorUsado - f.presup.totalUSD;
       const desvioPct = f.presup.totalUSD > 0 ? (desvio / f.presup.totalUSD * 100) : null;
       const totalPreciables = f.nValorizados + f.nSinPrecio + f.nSinTipoCambio;
-      const coberturaPct = totalPreciables > 0 ? (f.nValorizados / totalPreciables * 100) : null;
+      const coberturaCostoPct = totalPreciables > 0 ? (f.nValorizados / totalPreciables * 100) : null;
+      const totalArticulosPresup = f.presup.nConPrecio + f.presup.nSinPrecio;
+      const coberturaPresupPct = totalArticulosPresup > 0 ? (f.presup.nConPrecio / totalArticulosPresup * 100) : null;
+      const coberturaPct = peorCobertura(coberturaCostoPct, coberturaPresupPct);
       return { ...f, valorUsado, desvio, desvioPct, coberturaPct };
     })
     .sort((a, b) => Math.abs(b.desvioPct ?? 0) - Math.abs(a.desvioPct ?? 0))
@@ -1533,9 +1558,18 @@ function renderResumenOT(items, st) {
   // no depende de Cotizaciones ni del dólar, el precio ya se carga en USD
   // directo por artículo (pestaña Detalle), así que se calcula siempre.
   const presup = calcularPresupuesto(OT_ACTUAL, items);
+  const totalPresupItems = presup.nConPrecio + presup.nSinPrecio;
+  const coberturaPresupPct = totalPresupItems > 0 ? (presup.nConPrecio / totalPresupItems * 100) : null;
   setTxt('mrod_k_presup', presup.nConPrecio > 0 ? fmtMonto(presup.totalUSD, 'USD') : '–');
+  const presupSubEl = document.getElementById('mrod_k_presup_sub');
+  // El monto en sí es correcto para lo que SÍ tiene precio cargado, pero
+  // si faltan la mayoría de los artículos no es "el presupuesto de la OT"
+  // — es un piso, el real probablemente sea mayor. Caso real OT 582: solo
+  // 66 de 184 artículos tienen precio del PDF cargado (36%).
+  if (presupSubEl) presupSubEl.style.color = (coberturaPresupPct != null && coberturaPresupPct < COBERTURA_MINIMA_VEREDICTO) ? 'var(--red)' : '';
   setTxt('mrod_k_presup_sub', presup.nConPrecio > 0
     ? `${presup.nConPrecio} de ${presup.nConPrecio + presup.nSinPrecio} ítems con precio cargado`
+      + (coberturaPresupPct != null && coberturaPresupPct < COBERTURA_MINIMA_VEREDICTO ? ' — incompleto, el total real probablemente sea mayor' : '')
     : 'Cargá el precio U$S/kg de cada artículo en la pestaña Detalle');
 
   // -- Costo real, todo en USD (si ya cargaron precios + histórico del dólar) --
@@ -1568,7 +1602,7 @@ function renderResumenOT(items, st) {
     if (presup.nConPrecio > 0) {
       const desvio = valorUsado - presup.totalUSD;
       const desvioPresupPct = presup.totalUSD > 0 ? (desvio / presup.totalUSD * 100) : null;
-      const v = veredictoDesvio(desvio, desvioPresupPct, coberturaPct);
+      const v = veredictoDesvio(desvio, desvioPresupPct, peorCobertura(coberturaPct, coberturaPresupPct));
       if (desviopresupEl) { desviopresupEl.textContent = v.texto; desviopresupEl.style.color = v.color; }
       setTxt('mrod_k_desviopresup_sub', v.sub);
     } else {
@@ -1625,9 +1659,14 @@ function renderCosto() {
   const presup = calcularPresupuesto(OT_ACTUAL, items);
   const proyectado = calcularProyectado(OT_ACTUAL, items, costoUSD, ahorroUSD);
 
+  const totalPresupItemsCosto = presup.nConPrecio + presup.nSinPrecio;
+  const coberturaPresupPctCosto = totalPresupItemsCosto > 0 ? (presup.nConPrecio / totalPresupItemsCosto * 100) : null;
   setTxt('mroc_k_presup', presup.nConPrecio > 0 ? fmtMonto(presup.totalUSD, 'USD') : '–');
+  const presupSubElCosto = document.getElementById('mroc_k_presup_sub');
+  if (presupSubElCosto) presupSubElCosto.style.color = (coberturaPresupPctCosto != null && coberturaPresupPctCosto < COBERTURA_MINIMA_VEREDICTO) ? 'var(--red)' : '';
   setTxt('mroc_k_presup_sub', presup.nConPrecio > 0
     ? `${presup.nConPrecio} de ${presup.nConPrecio + presup.nSinPrecio} ítems con precio cargado`
+      + (coberturaPresupPctCosto != null && coberturaPresupPctCosto < COBERTURA_MINIMA_VEREDICTO ? ' — incompleto, el total real probablemente sea mayor' : '')
     : 'Cargá el precio U$S/kg de cada artículo en la pestaña Detalle');
   setTxt('mroc_k_costo', fmtMonto(costoUSD, 'USD'));
   const totalPreciablesCosto = nValorizados + nSinPrecio + nSinTipoCambio;
@@ -1637,7 +1676,7 @@ function renderCosto() {
     const valorUsado = costoUSD + ahorroUSD;
     const desvioPresup = valorUsado - presup.totalUSD;
     const desvioPresupPct = presup.totalUSD > 0 ? (desvioPresup / presup.totalUSD * 100) : null;
-    const v = veredictoDesvio(desvioPresup, desvioPresupPct, coberturaPctCosto);
+    const v = veredictoDesvio(desvioPresup, desvioPresupPct, peorCobertura(coberturaPctCosto, coberturaPresupPctCosto));
     if (desviopresupEl) { desviopresupEl.textContent = v.texto; desviopresupEl.style.color = v.color; }
     setTxt('mroc_k_desviopresup_sub', v.sub);
   } else {
