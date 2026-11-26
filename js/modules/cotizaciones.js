@@ -1768,6 +1768,25 @@ async function guardarLargoBarra(codArticulo, valorStr) {
   return largo;
 }
 
+// Cuántas barras enteras hacen falta para cubrir una cantidad (mts) dado un
+// largo de barra — no se puede comprar media barra, siempre se redondea
+// hacia arriba. Reusada tanto por ajustarABarraEntera() (que además
+// recalcula la Cantidad) como por textoBarras() (el texto "= N barras" que
+// se muestra en vivo debajo del input, sin guardar nada — pedido explícito
+// del usuario, 2026-11-24: "si son 48 metros y la barra es de 12, decime
+// son 4 barras").
+function barrasNecesarias(cantActual, largo) {
+  if (!cantActual || !largo || !isFinite(largo) || largo <= 0) return null;
+  const EPS = 1e-6;
+  return Math.max(1, Math.ceil(cantActual / largo - EPS));
+}
+
+function textoBarras(cantActual, largoStr) {
+  const largo = Number(String(largoStr ?? '').trim().replace(',', '.'));
+  const barras = barrasNecesarias(Number(cantActual) || 0, largo);
+  return barras ? `= ${barras} barra${barras === 1 ? '' : 's'}` : '';
+}
+
 // Redondea la Cantidad (cant_ums, mts) hacia arriba al múltiplo más
 // cercano del largo de barra cargado en la fila, y recalcula el kg
 // (cant_umc) con la misma equivalencia física de siempre (ver
@@ -1784,8 +1803,7 @@ async function ajustarABarraEntera(itemId, largoStr) {
   const item = ITEMS.find(it => it.id === itemId);
   if (!item) return;
   const cantActual = Number(item.cant_ums) || 0;
-  const EPS = 1e-6;
-  const barras = Math.max(1, Math.ceil(cantActual / largo - EPS));
+  const barras = barrasNecesarias(cantActual, largo);
   const nuevoMts = Math.round(barras * largo * 1e6) / 1e6;
   await guardarLargoBarra(item.cod_articulo, v);
   if (Math.abs(nuevoMts - cantActual) < EPS) {
@@ -2157,13 +2175,17 @@ function renderTablaComparativa() {
     // compra en barra por metro lineal (ums === 'MTS' — perfiles, caños,
     // planchuelas, hierro redondo), no para chapas (MT2, se compran por
     // chapa/hoja, otra lógica de redondeo que no se pidió acá).
+    const largoGuardado = ARTICULOS_LARGO_BARRA.has(item.cod_articulo) ? ARTICULOS_LARGO_BARRA.get(item.cod_articulo) : '';
     const filaBarra = (tieneEquivalencia && item.ums === 'MTS')
-      ? `<div style="display:flex;align-items:center;gap:3px;margin-top:2px;justify-content:flex-end">
-          <input type="text" inputmode="decimal" class="cot-largo-barra-input" data-item="${item.id}"
-            value="${ARTICULOS_LARGO_BARRA.has(item.cod_articulo) ? ARTICULOS_LARGO_BARRA.get(item.cod_articulo) : ''}"
-            placeholder="barra mts" title="Largo comercial de la barra de este artículo" style="width:56px;text-align:right;font-size:11px">
-          <button type="button" class="bsm cot-ajustar-barra" data-item="${item.id}"
-            title="Redondear la Cantidad hacia arriba al múltiplo de este largo de barra — no se puede comprar media barra" style="padding:1px 5px;font-size:10px">🔧</button>
+      ? `<div style="margin-top:2px">
+          <div style="display:flex;align-items:center;gap:3px;justify-content:flex-end">
+            <input type="text" inputmode="decimal" class="cot-largo-barra-input" data-item="${item.id}"
+              value="${largoGuardado}"
+              placeholder="barra mts" title="Largo comercial de la barra de este artículo" style="width:56px;text-align:right;font-size:11px">
+            <button type="button" class="bsm cot-ajustar-barra" data-item="${item.id}"
+              title="Redondear la Cantidad hacia arriba al múltiplo de este largo de barra — no se puede comprar media barra" style="padding:1px 5px;font-size:10px">🔧</button>
+          </div>
+          <div class="cot-barras-preview" data-item="${item.id}" style="font-size:10px;color:var(--muted);text-align:right">${textoBarras(item.cant_ums, largoGuardado)}</div>
         </div>`
       : '';
     const celdaCantidad = tieneEquivalencia
@@ -2628,6 +2650,14 @@ function initDelegacionDetalle() {
     if (e.key !== 'Enter' && e.key !== 'Tab') return;
     e.preventDefault();
     enfocarPrecioAdyacente(e.target, e.shiftKey ? -1 : 1);
+  });
+
+  cont.addEventListener('input', e => {
+    if (!e.target.classList.contains('cot-largo-barra-input')) return;
+    const it = ITEMS.find(i => i.id === e.target.dataset.item);
+    if (!it) return;
+    const preview = cont.querySelector(`.cot-barras-preview[data-item="${CSS.escape(e.target.dataset.item)}"]`);
+    if (preview) preview.textContent = textoBarras(it.cant_ums, e.target.value);
   });
 
   cont.addEventListener('change', e => {

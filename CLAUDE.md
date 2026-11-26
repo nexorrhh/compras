@@ -1107,6 +1107,15 @@ largo cargado y recalcula `cant_umc` con la misma equivalencia física de siempr
 `guardarCantidadEquivalente()`, no un cálculo aparte) — una regla de 3 sobre el factor kg/metro real de
 ESE renglón, no una tabla de pesos externa.
 
+**Cuántas barras son, antes de tocar 🔧** (pedido explícito del usuario, 2026-11-24: "si son 48 metros,
+y yo te digo que viene en barra de 12, vos me tenés que decir son 4 barras las que estás comprando"):
+debajo del input "barra mts" se muestra un texto chico **"= N barras"** (`textoBarras()`/
+`barrasNecesarias()` en `js/modules/cotizaciones.js`), con el mismo redondeo hacia arriba que ya usa
+`ajustarABarraEntera()` (reusado, no un cálculo aparte) — se actualiza en vivo con cada tecla mientras se
+tipea el largo (evento `input`, sin guardar nada todavía) y también al abrir la ficha si el artículo ya
+tiene un largo de barra guardado de antes. Es solo de lectura/vista previa — el número de barras real
+quedando cargado en `cant_ums`/`cant_umc` sigue dependiendo de tocar 🔧 como siempre.
+
 **Por qué el largo de barra se carga a mano por artículo y no se autocompleta solo:** se investigó si
 había un largo estándar por "tipo" de perfil (ej. "todos los ángulos vienen de 6m") pero los catálogos
 reales de proveedores (Acindar, etc.) muestran que varía por la medida EXACTA, no por familia — un
