@@ -357,6 +357,8 @@ function abrirNuevaNota() {
   if (moneda) moneda.value = 'ARS';
   const nota = document.getElementById('np_nota_aclaratoria');
   if (nota) nota.value = '';
+  const condOtra = document.getElementById('np_condiciones_pago_otra');
+  if (condOtra) { condOtra.style.display = 'none'; condOtra.value = ''; }
   // Estimado a partir de la NP más alta ya cargada — el número real lo
   // asigna la secuencia de Postgres recién al guardar (ver 8.1), así que
   // esto es solo una vista previa, no una garantía si otra persona crea
@@ -380,10 +382,22 @@ function leerFotoComoDataUrl(file) {
   });
 }
 
+// "Otra (especificar)…" en el select de Condiciones de pago revela un texto
+// libre al lado — mismo criterio que el checkbox "¿Entrega parcial?" con su
+// textarea. El valor que se guarda/imprime es ese texto libre, no "__otra__".
+function leerCondicionesPago() {
+  const sel = document.getElementById('np_condiciones_pago').value;
+  if (sel !== '__otra__') return sel || null;
+  return document.getElementById('np_condiciones_pago_otra')?.value.trim() || null;
+}
+
 async function guardarNota(e) {
   e.preventDefault();
   const proveedor_nombre = document.getElementById('np_proveedor').value.trim();
   if (!proveedor_nombre) { toast('Elegí un proveedor', 'er'); return; }
+  if (document.getElementById('np_condiciones_pago').value === '__otra__' && !document.getElementById('np_condiciones_pago_otra')?.value.trim()) {
+    toast('Completá la condición de pago personalizada', 'er'); return;
+  }
 
   const entregaParcialChk = document.getElementById('np_entrega_parcial_chk').checked;
   const fotoInput = document.getElementById('np_adjunto_foto');
@@ -404,7 +418,7 @@ async function guardarNota(e) {
     bonificacion: document.getElementById('np_bonificacion').value.trim() || null,
     fecha_entrega: document.getElementById('np_fecha_entrega').value || null,
     entrega_parcial: entregaParcialChk ? (document.getElementById('np_entrega_parcial_detalle').value.trim() || null) : null,
-    condiciones_pago: document.getElementById('np_condiciones_pago').value || null,
+    condiciones_pago: leerCondicionesPago(),
     lugar_entrega: document.getElementById('np_lugar_entrega').value.trim() || null,
     adjuntos,
     nota_aclaratoria: document.getElementById('np_nota_aclaratoria').value.trim() || null,
@@ -840,6 +854,12 @@ export function init() {
   document.getElementById('np_entrega_parcial_chk')?.addEventListener('change', e => {
     const detalle = document.getElementById('np_entrega_parcial_detalle');
     if (detalle) detalle.style.display = e.target.checked ? '' : 'none';
+  });
+  document.getElementById('np_condiciones_pago')?.addEventListener('change', e => {
+    const otra = document.getElementById('np_condiciones_pago_otra');
+    if (!otra) return;
+    otra.style.display = e.target.value === '__otra__' ? '' : 'none';
+    if (e.target.value === '__otra__') otra.focus();
   });
   document.getElementById('np_f_estado')?.addEventListener('change', renderLista);
   document.getElementById('np_f_q')?.addEventListener('input', renderLista);

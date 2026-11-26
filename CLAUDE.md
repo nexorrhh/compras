@@ -1013,7 +1013,15 @@ texto libre.
 **Bonificación** es un número (0-100, el `%` se agrega solo al mostrarlo/en el PDF, no se guarda en la
 columna) y **Condiciones de pago** es un `<select>` fijo (`Contado F/Factura, 7 días F/F, 15 días,
 30 días, 45 días, 60 días, 90 días` — los últimos dos agregados a pedido del usuario, 2026-09-10, mismo
-`<select>` que reusa Cotizaciones, ver 9.2 punto 10).
+`<select>` que reusa Cotizaciones, ver 9.2 punto 10) más una opción **"Otra (especificar)…"** (pedido
+explícito del usuario, 2026-11-26: caso real con una condición negociada que no entra en ninguna de las
+fijas) que revela un `<input>` de texto libre al lado (`np_condiciones_pago_otra`) — mismo patrón visual
+que el checkbox "¿Entrega parcial?" con su textarea, un par de líneas más abajo. `leerCondicionesPago()`
+en `js/modules/notas-pedido.js` decide qué guardar: si el `<select>` quedó en cualquier opción fija, ese
+valor tal cual; si quedó en "Otra", el texto libre tipeado (`guardarNota()` no deja guardar con "Otra"
+elegida y el texto vacío). La columna sigue siendo la misma `condiciones_pago` de siempre — no hay
+ningún valor especial tipo "__otra__" guardado en la base, eso es solo el `value` interno del `<option>`
+para detectar la elección en el cliente.
 
 **Fecha de entrega** es un date picker real (antes texto libre) — se guarda como fecha ISO en la
 columna `fecha_entrega` y se muestra formateada con `fmt()` de `utils.js`. Para "entrega parcial" hay un
@@ -3418,11 +3426,26 @@ consolidado. De acá en más todo ítem que se confirme ya queda con la fecha re
 - **Por semana** (`consol-semanas`) — una tabla con una fila por semana (lunes a domingo, la más
   reciente primero), expandible (mismo patrón `.oc-row`/`.oc-detail` que OC/Stock/Proveedores/Notas de
   Pedido) mostrando cantidad de proveedores, ítems y monto total; al desplegar, el detalle por
-  proveedor (Proveedor/Ítems/Monto/Cantidad — mismas columnas que la hoja "Consolidado" del informe de
-  reparto, ver 9.2, pero ahora juntando todas las solicitudes de esa semana). El botón
-  **"📥 Exportar (.xlsx)"** (`exportarConsolidado()`) baja **todas** las semanas de una (no solo lo que
-  se está viendo) a una sola hoja plana Semana/Proveedor/$/Monto/Cantidad, pensada para poder armar una
-  tabla dinámica en Excel si hiciera falta más adelante.
+  proveedor (Proveedor/Ítems/Monto/Cantidad/**OT**/**Cond. pago** — mismas columnas que la hoja
+  "Consolidado" del informe de reparto, ver 9.2, pero ahora juntando todas las solicitudes de esa
+  semana). El botón **"📥 Exportar (.xlsx)"** (`exportarConsolidado()`) baja **todas** las semanas de una
+  (no solo lo que se está viendo) a una sola hoja plana Semana/Proveedor/$/Monto/Cantidad/OT/Cond.,
+  pensada para poder armar una tabla dinámica en Excel si hiciera falta más adelante.
+
+**OT y Cond. pago agregadas** (pedido explícito del usuario, 2026-11-26: "quisiera que el consolidado
+tenga como en el informe de reparto de cotización que me dice la OT y demás" — hasta acá esta vista
+solo tenía Proveedor/Ítems/Monto/Cantidad, sin las dos columnas que sí trae la hoja "Consolidado" del
+informe de reparto de cada cotización, ver 9.2). Mismo criterio que esa hoja: todas las OT que cubrió
+ese proveedor **en esa semana** (entre todas las cotizaciones confirmadas, no solo una) juntas en una
+celda separadas por coma (`formatOTExport()`, duplicada a propósito en `consolidado.js` — mismo
+criterio de "duplicar en vez de importar entre módulos" que ya usa el resto del tablero, ver sección
+11); si un ítem no tiene `n_ot` cargado, cuenta como "(Sin OT)" en vez de perderse. La **condición de
+pago** vive por (cotización, proveedor, bloque) en `compras_cotizaciones_proveedores`, no por ítem — si
+un proveedor cubrió la semana con más de una condición entre distintas cotizaciones/bloques, se
+muestran todas juntas (mismo criterio que OT, `chipsSet()`) en vez de inventar cuál vale; sin ninguna
+cargada queda "Sin definir". Sin tabla nueva — `cargarTodo()` solo suma `n_ot`/`cotizacion_id`/`bloque`
+al `select` de los ítems que ya traía y una consulta más a `compras_cotizaciones_proveedores` (ya
+existía para Cotizaciones, acá se lee tal cual).
 
 ### 14.3 Cómo se define "semana"
 

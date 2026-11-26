@@ -24,6 +24,7 @@ import { isDisclosureOpen, setDisclosure } from '../motion.js';
 let ITEMS = [];       // compras_cotizaciones_items con confirmado=true
 let PRECIOS = [];      // compras_cotizaciones_precios
 let PROVEEDORES = [];  // {id, nombre}
+let INVITADOS = [];    // compras_cotizaciones_proveedores (para condicion_pago, ver condicionMapa())
 
 const SIMBOLO = m => m === 'USD' ? 'U$S' : '$';
 const numFmt = (n, dec = 2) => Number(n || 0).toLocaleString('es-AR', { maximumFractionDigits: dec });
@@ -52,6 +53,16 @@ function labelSemana(clave) {
   return `${fmtDia(lunes)} – ${fmtDia(domingo)}/${domingo.getFullYear()}`;
 }
 
+// Mismo formato que formatOTExport()/formatOT() en cotizaciones.js/materot.js
+// (sin los ceros a la izquierda que trae Capataz, salvo que no sea
+// puramente numérico — ej. "OT1") — duplicada a propósito entre módulos,
+// mismo criterio que el resto del tablero (ver CLAUDE.md sección 9.2).
+function formatOTExport(ot) {
+  const t = (ot || '').trim();
+  if (!t) return '';
+  return /^\d+$/.test(t) ? String(parseInt(t, 10)) : t;
+}
+
 // ------------------------------------------------------------
 // Carga — siempre entera en cada visita (no se cachea, mismo motivo que
 // OT: lo que alimenta los totales pasa al confirmar una compra dentro de
@@ -59,14 +70,15 @@ function labelSemana(clave) {
 // confirmados — es lo único que importa para este módulo.
 // ------------------------------------------------------------
 async function cargarTodo() {
-  const [{ data: items, error: e1 }, { data: precios, error: e2 }, { data: provs, error: e3 }] = await Promise.all([
+  const [{ data: items, error: e1 }, { data: precios, error: e2 }, { data: provs, error: e3 }, { data: invitados, error: e4 }] = await Promise.all([
     fetchAll(() => SB.from('compras_cotizaciones_items')
-      .select('id,ganador_proveedor_id,cant_umc,umc,confirmado_en')
+      .select('id,ganador_proveedor_id,cant_umc,umc,confirmado_en,n_ot,cotizacion_id,bloque')
       .eq('confirmado', true)),
     fetchAll(() => SB.from('compras_cotizaciones_precios').select('item_id,proveedor_id,precio_unitario,moneda')),
     fetchAll(() => SB.from('compras_proveedores').select('id,nombre')),
+    fetchAll(() => SB.from('compras_cotizaciones_proveedores').select('cotizacion_id,proveedor_id,bloque,condicion_pago')),
   ]);
-  const error = e1 || e2 || e3;
+  const error = e1 || e2 || e3 || e4;
   if (error) { toast(error.message, 'er'); return; }
   // Defensivo: un ítem confirmado sin confirmado_en no debería existir
   // después de correr la migración 028 (que hizo el backfill), pero si
@@ -75,27 +87,42 @@ async function cargarTodo() {
   ITEMS = (items || []).filter(it => it.confirmado_en && it.ganador_proveedor_id);
   PRECIOS = precios || [];
   PROVEEDORES = provs || [];
+  INVITADOS = invitados || [];
 }
 
 function precioMapa() {
   return new Map(PRECIOS.map(p => [`${p.item_id}|${p.proveedor_id}`, p]));
 }
 
+// Condición de pago — vive por (cotización, proveedor, bloque) en
+// compras_cotizaciones_proveedores (ver sección 9.2 punto 10), no por
+// ítem — se negocia para todo el bloque, no artículo por artículo. Mismo
+// criterio que el OT: si un proveedor terminó la semana con más de una
+// condición entre distintas cotizaciones/bloques, se muestran todas
+// juntas (ver chipsSet()) en vez de inventar cuál vale.
+function condicionMapa() {
+  return new Map(INVITADOS.map(i => [`${i.cotizacion_id}|${i.proveedor_id}|${i.bloque || ''}`, i.condicion_pago || '']));
+}
+
 // Map(claveSemana -> Map(proveedor_id -> {nItems, montoPorMoneda, cantidadPorUnidad}))
 function agruparPorSemana() {
   const mapaPrecios = precioMapa();
+  const mapaCondicion = condicionMapa();
   const porSemana = new Map();
   for (const it of ITEMS) {
     const clave = claveSemana(it.confirmado_en);
     if (!porSemana.has(clave)) porSemana.set(clave, new Map());
     const porProv = porSemana.get(clave);
     if (!porProv.has(it.ganador_proveedor_id)) {
-      porProv.set(it.ganador_proveedor_id, { nItems: 0, montoPorMoneda: new Map(), cantidadPorUnidad: new Map() });
+      porProv.set(it.ganador_proveedor_id, { nItems: 0, montoPorMoneda: new Map(), cantidadPorUnidad: new Map(), ots: new Set(), condiciones: new Set() });
     }
     const g = porProv.get(it.ganador_proveedor_id);
     g.nItems++;
     const umc = it.umc || '?';
     g.cantidadPorUnidad.set(umc, (g.cantidadPorUnidad.get(umc) || 0) + (Number(it.cant_umc) || 0));
+    g.ots.add(formatOTExport(it.n_ot) || '(Sin OT)');
+    const condicion = mapaCondicion.get(`${it.cotizacion_id}|${it.ganador_proveedor_id}|${it.bloque || ''}`);
+    g.condiciones.add(condicion || 'Sin definir');
     const precio = mapaPrecios.get(`${it.id}|${it.ganador_proveedor_id}`);
     if (precio && precio.precio_unitario != null) {
       const subtotal = Number(precio.precio_unitario) * (Number(it.cant_umc) || 0);
@@ -110,6 +137,13 @@ function chipsUnidad(mapa) {
 }
 function chipsMonto(mapa) {
   return [...mapa.entries()].map(([m, v]) => fmtMonto(v, m)).join(' + ') || '–';
+}
+// Varios valores distintos (OT o condición de pago) juntos en una sola
+// celda, separados por coma — mismo criterio que ya usa el "Consolidado"
+// del informe de reparto en Cotizaciones (ver sección 9.2) para no
+// inventar cuál vale cuando un proveedor cubrió más de uno en la semana.
+function chipsSet(set) {
+  return [...set].filter(Boolean).sort((a, b) => a.localeCompare(b, 'es')).join(', ') || '–';
 }
 
 // ------------------------------------------------------------
@@ -261,6 +295,8 @@ function renderSemanas() {
       <td style="text-align:right">${g.nItems}</td>
       <td style="text-align:right">${chipsMonto(g.montoPorMoneda)}</td>
       <td style="text-align:right">${chipsUnidad(g.cantidadPorUnidad)}</td>
+      <td>${escAttr(chipsSet(g.ots))}</td>
+      <td>${escAttr(chipsSet(g.condiciones))}</td>
     </tr>`).join('');
     return `<tr class="oc-row" tabindex="0" aria-expanded="false">
       <td><span class="oc-chevron" aria-hidden="true">▸</span> ${escAttr(labelSemana(clave))}</td>
@@ -270,7 +306,7 @@ function renderSemanas() {
     </tr>
     <tr class="oc-detail" style="display:none"><td colspan="4">
       <table style="width:100%">
-        <thead><tr><th>Proveedor</th><th style="text-align:right">Ítems</th><th style="text-align:right">Monto</th><th style="text-align:right">Cantidad</th></tr></thead>
+        <thead><tr><th>Proveedor</th><th style="text-align:right">Ítems</th><th style="text-align:right">Monto</th><th style="text-align:right">Cantidad</th><th>OT</th><th>Cond. pago</th></tr></thead>
         <tbody>${detalleFilas}</tbody>
       </table>
     </td></tr>`;
@@ -308,16 +344,18 @@ function exportarConsolidado() {
   const claves = [...porSemana.keys()].sort().reverse();
   if (!claves.length) { toast('No hay compras confirmadas para exportar', 'er'); return; }
 
-  const encabezado = ['Semana', 'Proveedor', '$', 'Monto', 'Cantidad'];
+  const encabezado = ['Semana', 'Proveedor', '$', 'Monto', 'Cantidad', 'OT', 'Cond.'];
   const filas = [];
   for (const clave of claves) {
     const porProv = porSemana.get(clave);
     const proveedores = [...porProv.entries()].sort((a, b) => (nombrePorId.get(a[0]) || '').localeCompare(nombrePorId.get(b[0]) || '', 'es'));
     for (const [provId, g] of proveedores) {
       const nombre = nombrePorId.get(provId) || '(?)';
-      if (!g.montoPorMoneda.size) { filas.push([labelSemana(clave), nombre, '', '', chipsUnidad(g.cantidadPorUnidad)]); continue; }
+      const otsTxt = chipsSet(g.ots);
+      const condTxt = chipsSet(g.condiciones);
+      if (!g.montoPorMoneda.size) { filas.push([labelSemana(clave), nombre, '', '', chipsUnidad(g.cantidadPorUnidad), otsTxt, condTxt]); continue; }
       for (const [moneda, monto] of g.montoPorMoneda) {
-        filas.push([labelSemana(clave), nombre, SIMBOLO(moneda), Math.round(monto * 100) / 100, chipsUnidad(g.cantidadPorUnidad)]);
+        filas.push([labelSemana(clave), nombre, SIMBOLO(moneda), Math.round(monto * 100) / 100, chipsUnidad(g.cantidadPorUnidad), otsTxt, condTxt]);
       }
     }
   }
