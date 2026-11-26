@@ -501,6 +501,24 @@ muestra del lado de Órdenes de Compra** — no hay ningún aviso recíproco en 
 Cotizaciones ("esto terminó en la OC X"). Se puede sumar más adelante si hace falta, pero no se pidió
 para esta vuelta.
 
+**"📈 Buscar proveedor" en una línea pendiente** (pedido explícito del usuario, 2026-11-26): caso real —
+le llegó parte de una OC de ACEROS COCO S.A. pero un artículo puntual (un ángulo) nunca se lo trajeron, y
+quiere salir a comprarlo aparte sin perder la referencia de quién más lo había cotizado. Distinto del
+"📋 N° Sol." de más arriba (que es solo texto, sin navegación, por pedido explícito del usuario en su
+momento): acá sí navega, a propósito, porque el caso de uso es "necesito actuar ya" (salir a comprar),
+no solo "tener contexto". Cada línea del detalle con saldo real (`cant_pendiente > 0` — PENDIENTE o
+REVISAR_CIERRE, ver `estadoLinea()`) suma un botón que lleva directo a **Cotizaciones → 📈 Historial de
+precios** (sección 9.6) con ese artículo ya cargado — mismas cotizaciones/proveedores que ya se usan para
+decidir a quién comprarle, sin tener que buscar el código a mano.
+
+Sin import cruzado entre módulos (mismo criterio de independencia de siempre, ver sección 11 — "ningún
+módulo importa funciones de `js/modules/dolar.js`", generalizado acá): `irAHistorialDeArticulo()`/
+`consumirDeepLinkPendiente()` en `js/utils.js` son un buzón genérico — Órdenes de Compra deja el artículo
+ahí y dispara el click del nav (mismo mecanismo que ya usa `irAHistorialArticulo()` dentro de
+Cotizaciones para sus propias navegaciones cruzadas internas, ver 9.6); `render('cot-historial')` en
+`cotizaciones.js` lo consume (y lo descarta) apenas entra a esa sección, sin que ningún módulo necesite
+conocer funciones internas del otro.
+
 **Comparar precio por KG cuando Tango factura en otra unidad** (corregido 2026-10-27, pedido del usuario
 tras ver que el aviso aparecía en muy pocas OC): Tango factura perfiles/chapas en su unidad nativa
 (MTS/MT2 — `UNIDADES`, ver 5.4) pero Cotizaciones los cotiza por **KG** (ver 9.1), así que comparar

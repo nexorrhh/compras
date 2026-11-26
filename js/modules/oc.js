@@ -16,7 +16,7 @@
 // figura en el último archivo donde apareció.
 // ============================================================
 import { SB } from '../supabase-client.js';
-import { toast, fmt, norm, fechaISO, txt, num, fetchAll, escAttr, obtenerDolarEnFecha } from '../utils.js';
+import { toast, fmt, norm, fechaISO, txt, num, fetchAll, escAttr, escJsArg, obtenerDolarEnFecha, irAHistorialDeArticulo } from '../utils.js';
 import { isDisclosureOpen, setDisclosure } from '../motion.js';
 
 let LINEAS = [];
@@ -550,6 +550,16 @@ function renderTabla(tbodyId, grupos) {
         : estL === 'CERRADA_SIN_RECIBIR'
         ? ' title="Tango cerró esta línea sin recibir lo pedido (o recibió solo una parte) — probablemente se compró a otro proveedor por fuera de esta OC"'
         : '';
+      // Línea todavía con saldo real (PENDIENTE o REVISAR_CIERRE, ver
+      // estadoLinea()) — caso real del usuario: le llegó parte de la OC
+      // pero un artículo puntual nunca lo recibió y quiere salir a
+      // comprarlo aparte; este botón lo manda directo al Historial de
+      // precios de Cotizaciones para ese artículo (quién más lo cotizó y
+      // a cuánto), sin tener que buscarlo a mano. Deep-link entre módulos
+      // sin import cruzado (ver irAHistorialDeArticulo() en utils.js).
+      const linkHistorial = (l.cant_pendiente || 0) > 0
+        ? ` <button type="button" class="bsm" title="Ver quién más cotizó este artículo (Historial de precios en Cotizaciones)" onclick="window.oc.irAHistorialArticulo('${escJsArg(l.articulo_cod)}','${escJsArg(descripcion)}')" style="padding:1px 6px;font-size:11px;margin-left:4px">📈 Buscar proveedor</button>`
+        : '';
       return `<div class="oc-linea">
         <div class="oc-linea-desc">${descripcion}</div>
         <div>Pedida: <strong>${cantidadConKg(l.cant_pedida, unidad, l.articulo_cod)}</strong></div>
@@ -557,7 +567,7 @@ function renderTabla(tbodyId, grupos) {
         <div>Pendiente: <strong>${cantidadConKg(l.cant_pendiente, unidad, l.articulo_cod)}</strong></div>
         <div>Precio unit.: <strong>${fmtPesos(l.precio_unitario)}</strong></div>
         <div>Importe: <strong>${fmtPesos(l.importe)}</strong></div>
-        <div><span class="badge ${badge.cls}"${tituloBadge}>${badge.txt}</span>${origenLinea}</div>
+        <div><span class="badge ${badge.cls}"${tituloBadge}>${badge.txt}</span>${origenLinea}${linkHistorial}</div>
       </div>`;
     }).join('');
     return `<tr class="oc-row" tabindex="0" aria-expanded="false">
@@ -933,5 +943,5 @@ export function init() {
   document.getElementById('ocd-ir-comp')?.addEventListener('click', () => document.querySelector('.nav-item[data-sec="oc-comp"]')?.click());
   document.getElementById('ocd-ir-todas')?.addEventListener('click', () => document.querySelector('.nav-item[data-sec="oc-todas"]')?.click());
 
-  window.oc = { eliminarOrden };
+  window.oc = { eliminarOrden, irAHistorialArticulo: irAHistorialDeArticulo };
 }

@@ -11,7 +11,7 @@
 // compra respetando mínimos por proveedor.
 // ============================================================
 import { SB } from '../supabase-client.js';
-import { toast, om, cm, norm, txt, num, fetchAll, escAttr, fmt, obtenerDolarReferencia, obtenerDolarEnFecha } from '../utils.js';
+import { toast, om, cm, norm, txt, num, fetchAll, escAttr, fmt, obtenerDolarReferencia, obtenerDolarEnFecha, consumirDeepLinkPendiente } from '../utils.js';
 import { animateContent, isDisclosureOpen, revealElement, setDisclosure, transitionViews } from '../motion.js';
 
 let COTIZACIONES = [];
@@ -3280,6 +3280,13 @@ export async function render(secId) {
   }
   if (secId === 'cot-historial') {
     await cargarCatalogoArticulos(); // habilita el autocomplete del buscador
+    const pendiente = consumirDeepLinkPendiente('cot-historial'); // deep-link desde otro módulo (ej. Órdenes de Compra), ver js/utils.js
+    if (pendiente) {
+      const input = document.getElementById('coth_buscar');
+      if (input) input.value = `${pendiente.cod} — ${pendiente.descripcion || ''}`;
+      seleccionarArticuloHistorial(pendiente.cod, pendiente.descripcion);
+      return;
+    }
     return; // sin artículo elegido todavía no hay nada más que pintar — ver seleccionarArticuloHistorial()
   }
   if (secId !== 'cot-lista') return;

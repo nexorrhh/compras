@@ -229,3 +229,27 @@ export async function obtenerDolarEnFecha(fechaISO) {
   for (const f of mapa.keys()) if (f <= fechaISO && (!mejor || f > mejor)) mejor = f;
   return mejor ? { fecha: mejor, ...mapa.get(mejor) } : null;
 }
+
+// ------------------------------------------------------------
+// Buzón genérico para navegar de un módulo a otro sin importar funciones
+// entre ellos (mismo criterio de independencia que el resto del tablero —
+// ver 11/12.6: los módulos se independizan compartiendo por tabla, no por
+// import cruzado). El módulo que origina la navegación deja acá el dato y
+// dispara el click del nav (mismo mecanismo que ya usan las navegaciones
+// cruzadas dentro de Cotizaciones, ver irAHistorialArticulo()); el módulo
+// destino lo consume al entrar a su sección y lo descarta, para no
+// repetirlo en visitas siguientes. Pedido explícito del usuario,
+// 2026-11-26: desde una línea pendiente de una OC (Órdenes de Compra),
+// poder ir directo al Historial de precios de Cotizaciones para ese
+// artículo y ver quién más lo cotizó.
+let deepLinkPendiente = null;
+export function irAHistorialDeArticulo(cod, descripcion) {
+  deepLinkPendiente = { destino: 'cot-historial', cod, descripcion: descripcion || '' };
+  document.querySelector('.nav-item[data-sec="cot-historial"]')?.click();
+}
+export function consumirDeepLinkPendiente(destino) {
+  if (!deepLinkPendiente || deepLinkPendiente.destino !== destino) return null;
+  const d = deepLinkPendiente;
+  deepLinkPendiente = null;
+  return d;
+}
