@@ -100,13 +100,15 @@
 <div class="modal-ov" id="mAPRO">
 <div class="modal">
   <button type="button" class="mcls" aria-label="Cerrar ventana" onclick="cm('mAPRO')">×</button>
-  <div class="mtitle">Gestionar Solicitud</div>
+  <div class="mtitle" id="apro_titulo">Gestionar Solicitud</div>
   <input type="hidden" id="apro_id">
   <div class="sol-detail" id="apro_detail"></div>
-  <div class="fg"><label>¿Qué vehículo asignás? *</label><select id="apro_vc"><option value="">Seleccionar vehículo...</option></select></div>
-  <div class="fg"><label>Motivo / Nota para el solicitante (opcional)</label><textarea id="apro_nota" placeholder="Ej: Se asigna Ranger porque el Oroch está en mantenimiento..."></textarea></div>
+  <div id="apro_gestion">
+    <div class="fg"><label>¿Qué vehículo asignás? *</label><select id="apro_vc"><option value="">Seleccionar vehículo...</option></select></div>
+    <div class="fg"><label>Motivo / Nota para el solicitante (opcional)</label><textarea id="apro_nota" placeholder="Ej: Se asigna Ranger porque el Oroch está en mantenimiento..."></textarea></div>
+  </div>
   <div class="brow">
-    <button type="button" class="btn" id="btn-apro-cancelar">Cancelar</button>
+    <button type="button" class="btn" id="btn-apro-cancelar">Cerrar</button>
     <button type="button" class="btn d" id="btn-apro-rechazar">✗ Rechazar</button>
     <button type="button" class="btn g" id="btn-apro-aprobar">✓ Aprobar</button>
   </div>
@@ -330,6 +332,7 @@
     <div class="fr">
       <div class="fg"><label>Fecha</label><input type="date" id="np_fecha"></div>
       <div class="fg"><label>O.T. (opcional)</label><input id="np_ot" placeholder="N° de orden de trabajo"></div>
+      <div class="fg"><label>CUIT (opcional)</label><input id="np_cuit" placeholder="Ej: 20-12345678-9"></div>
     </div>
     <hr class="divider">
     <div class="psub" style="margin:0 0 8px">Ítems</div>
@@ -410,6 +413,62 @@
     </div>
     <div class="brow"><button type="button" class="btn" onclick="cm('mNOTAPEDIDO')">Cancelar</button><button type="submit" class="btn p">Guardar y generar PDF</button></div>
   </form>
+</div></div>
+
+<!-- ============ MODAL — PEDIDO DE INGENIERÍA TERCERIZADA ============ -->
+<div class="modal-ov" id="mINGPEDIDO">
+<div class="modal" style="width:1180px;max-width:97vw">
+  <button type="button" class="mcls" aria-label="Cerrar ventana" onclick="cm('mINGPEDIDO')">×</button>
+  <div class="mtitle" id="ingp_titulo">+ Nuevo pedido de ingeniería</div>
+  <form id="fINGPEDIDO">
+    <div class="fr">
+      <div class="fg">
+        <label>Contratista *</label>
+        <input id="ingp_contratista" required placeholder="Ej: Ricardo" list="ingp_contratistas_dl">
+        <datalist id="ingp_contratistas_dl"></datalist>
+      </div>
+      <div class="fg"><label>Fecha del pedido</label><input type="date" id="ingp_fecha"></div>
+    </div>
+    <div class="fr">
+      <div class="fg"><label>Valor hora (opcional)</label><input type="number" min="0" step="any" id="ingp_valor_hora" placeholder="Ej: 15000 — $/hora de ingeniería"></div>
+      <div class="fg">
+        <label>Monto pagado (opcional)</label>
+        <input type="number" min="0" step="any" id="ingp_monto" placeholder="Monto final de la OC">
+        <div id="ingp_monto_calc_preview" style="font-size:11px;color:var(--muted);margin-top:4px"></div>
+      </div>
+      <div class="fg"><label>Moneda</label><select id="ingp_moneda"><option value="ARS">Pesos ($)</option><option value="USD">Dólares (U$S)</option></select></div>
+      <div class="fg"><label>N°/ref. de OC (opcional)</label><input id="ingp_oc_ref" placeholder="Ej: OC 0000123"></div>
+    </div>
+    <hr class="divider">
+    <div class="psub" style="margin:0 0 8px">Estructuras — "Entrega real"/"Kg real" se completan cuando el contratista entrega (es el único dato real disponible, no reporta horas trabajadas)</div>
+    <div class="tw"><table id="ingp_items_table">
+      <thead><tr>
+        <th>OT</th><th>Cliente</th><th>Tipología</th><th>Descripción</th>
+        <th style="text-align:center">Kg est.</th><th style="text-align:center">Rend. (kg/h)</th><th style="text-align:center">Horas est.</th>
+        <th>Entrega comp.</th><th>Entrega real</th><th style="text-align:center">Kg real</th><th></th>
+      </tr></thead>
+      <tbody id="ingp_items_body"></tbody>
+    </table></div>
+    <button type="button" class="bsm" id="ingp_add_item" style="margin-top:6px">+ Agregar estructura</button>
+    <div class="fg" style="margin-top:10px">
+      <label>Notas (opcional)</label>
+      <textarea id="ingp_notas" placeholder="Ej: modelado 3D con Tekla, sin planos" style="min-height:50px"></textarea>
+    </div>
+    <div class="brow"><button type="button" class="btn" onclick="cm('mINGPEDIDO')">Cancelar</button><button type="submit" class="btn p">Guardar</button></div>
+  </form>
+</div></div>
+
+<!-- ============ MODAL — VINCULAR INGENIERÍA TERCERIZADA CON NOTA DE PEDIDO ============ -->
+<div class="modal-ov" id="mVINCULARNP">
+<div class="modal" style="width:700px;max-width:95vw">
+  <button type="button" class="mcls" aria-label="Cerrar ventana" onclick="cm('mVINCULARNP')">×</button>
+  <div class="mtitle">Vincular con Nota de Pedido</div>
+  <input id="ingvnp_f_q" placeholder="Buscar por proveedor o N° de Nota de Pedido...">
+  <div class="tw" style="max-height:360px;overflow-y:auto;margin-top:8px"><table>
+    <thead><tr><th>N°</th><th>Proveedor</th><th>Fecha</th><th>Estado</th><th></th></tr></thead>
+    <tbody id="t-ingvnp-lista"></tbody>
+  </table></div>
+  <div class="brow"><button type="button" class="btn" onclick="cm('mVINCULARNP')">Cancelar</button></div>
 </div></div>
 
 <!-- ============ MODAL — VINCULAR NOTA DE PEDIDO CON OC ============ -->
@@ -562,6 +621,14 @@
     <div class="nav-children">
       <button type="button" class="nav-item" data-sec="consol-dash" aria-controls="s-consol-dash"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 3v17h17M8 15v-4m5 4V7m5 8V4"/></svg> Dashboard</button>
       <button type="button" class="nav-item" data-sec="consol-semanas" aria-controls="s-consol-semanas"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="1"/><path d="M7 2v6m10-6v6M3 11h18m-13 4h3m3 0h3"/></svg> Por semana</button>
+    </div>
+  </div>
+
+  <div class="nav-group collapsed" id="nav-ingter" data-default-sec="ingter-dash">
+    <button type="button" class="nav-parent" aria-expanded="false"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg> Ing. Tercerizada <span class="nav-chevron" aria-hidden="true">▾</span></button>
+    <div class="nav-children">
+      <button type="button" class="nav-item" data-sec="ingter-dash" aria-controls="s-ingter-dash"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 3v17h17M8 15v-4m5 4V7m5 8V4"/></svg> Dashboard</button>
+      <button type="button" class="nav-item" data-sec="ingter-pedidos" aria-controls="s-ingter-pedidos"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h14v18H5V3Z"/><path d="M9 7h6M9 11h6M9 15h4"/></svg> Pedidos</button>
     </div>
   </div>
 
@@ -1571,6 +1638,46 @@
   <div class="tw"><table>
     <thead><tr><th>Semana</th><th>Proveedores</th><th>Ítems</th><th>Monto</th></tr></thead>
     <tbody id="t-consol-semanas"></tbody>
+  </table></div>
+</div>
+
+<!-- ============ INGENIERÍA TERCERIZADA ============ -->
+<div class="sec" id="s-ingter-dash">
+  <div class="ptitle">Ingeniería Tercerizada — Dashboard</div>
+  <div class="psub">Seguimiento de los encargos de modelado/estructuras tercerizados (ej. Ricardo) — kilos, rendimiento estimado, cumplimiento de la fecha de entrega y costo por kg/hora, para tener un dato real de si vale la pena seguir tercerizando ingeniería</div>
+  <div class="kpi-grid">
+    <div class="kpi"><div class="kpi-val text-yellow" id="ingd_k_pendientes">–</div><div class="kpi-lbl">Estructuras pendientes</div></div>
+    <div class="kpi"><div class="kpi-val" id="ingd_k_entregadas">–</div><div class="kpi-lbl">Entregadas</div></div>
+    <div class="kpi"><div class="kpi-val text-green" id="ingd_k_atiempo">–</div><div class="kpi-lbl">% entregadas a tiempo</div></div>
+    <div class="kpi"><div class="kpi-val" id="ingd_k_monto">–</div><div class="kpi-lbl">Monto total pagado</div></div>
+    <div class="kpi"><div class="kpi-val" id="ingd_k_costokg">–</div><div class="kpi-lbl">Costo promedio por kg</div></div>
+    <div class="kpi"><div class="kpi-val" id="ingd_k_costohs">–</div><div class="kpi-lbl">Costo promedio por hora estimada</div></div>
+  </div>
+  <div class="psub" style="margin:4px 0 8px">Kilos procesados por mes (de la fecha del pedido)</div>
+  <div class="chart-card"><div class="chart-wrap"><canvas id="ingd_chart_kg"></canvas></div></div>
+  <div class="psub" style="margin:14px 0 8px">Monto pagado por mes — un gráfico por moneda si hay más de una</div>
+  <div class="charts-grid" id="ingd_evol_wrap"></div>
+  <div class="psub" style="margin:14px 0 8px">Próximas entregas (estructuras sin fecha real todavía)</div>
+  <div class="tw"><table>
+    <thead><tr><th>Contratista</th><th>OT</th><th>Cliente</th><th>Descripción</th><th>Entrega comprometida</th><th>Estado</th></tr></thead>
+    <tbody id="t-ingter-proximas"></tbody>
+  </table></div>
+  <div class="sh"><h2>Accesos rápidos</h2></div>
+  <div style="display:flex;gap:10px;flex-wrap:wrap">
+    <button class="btn p" id="ingd-ir-pedidos">📋 Ver pedidos</button>
+  </div>
+</div>
+
+<div class="sec" id="s-ingter-pedidos">
+  <div class="ptitle">Ingeniería Tercerizada — Pedidos</div>
+  <div class="psub">Cada fila es un encargo (puede agrupar varias estructuras) — desplegá uno para ver el detalle de kilos, rendimiento estimado y cumplimiento de entrega por estructura</div>
+  <div class="sh">
+    <input placeholder="Buscar contratista/OT/cliente..." id="ingp_f_q" style="max-width:260px">
+    <button class="btn p" id="ingp_nuevo">+ Nuevo pedido</button>
+  </div>
+  <div class="tw"><table>
+    <thead><tr><th>Fecha</th><th>Contratista</th><th>Estructuras</th><th>Kg</th><th>Monto</th><th>Estado</th><th>Acciones</th></tr></thead>
+    <tbody id="t-ingter-pedidos"></tbody>
   </table></div>
 </div>
 

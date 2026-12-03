@@ -48,6 +48,7 @@ seguros, permisos). El resto de los módulos se va a ir sumando a medida que se 
 | **Parametrización** | `[DETALLADO]` (sección 12) | Alta de perfiles con PIN self-service y restricción de qué módulos puede ver cada uno (a nivel interfaz, no seguridad real) |
 | **OT** | `[DETALLADO]` (sección 13) | Seguimiento por OT del export de Capataz "Gestión personalizada de Ventas y Compras" (variante por OT) — Cotizado/Planificado/Solicitado/Comprado/Asignado/Recibido/Entregado, Costo realizado vs. presupuesto en USD, agrupación manual de OT adicionales bajo su OT madre. Fusiona y reemplaza al viejo módulo "OT" (2026-11-06, ver 13.14), del que era superconjunto |
 | **Consolidado de Compras** | `[DETALLADO]` (sección 14) | Cuánto se le compró ya confirmado a cada proveedor, agrupado por semana — sin tablas propias, lee las compras confirmadas en Cotizaciones |
+| **Ingeniería Tercerizada** | `[DETALLADO]` (sección 15) | Encargos de modelado/estructuras tercerizados (ej. Ricardo) — kilos/rendimiento estimado, cumplimiento de fecha de entrega y costo por kg/hora, para medir si vale la pena seguir tercerizando |
 | Presupuesto y gastos de compras | `[TBD]` | Presupuestado vs. real por categoría/área, alertas de desvío |
 | Contratos y vencimientos | `[TBD]` | Contratos de servicios, alquileres, licencias — no solo de vehículos |
 | Circuito de aprobaciones | `[TBD]` | Reglas de autorización de pagos/compras según monto |
@@ -136,6 +137,18 @@ seguros, permisos). El resto de los módulos se va a ir sumando a medida que se 
 > pendiente, porque quien la crea es quien la aprobaría de todos modos). El campo `solicitante` en
 > ambos casos sale del mismo listado de personal habilitado (ver "Personal habilitado" más abajo), no
 > es texto libre.
+>
+> **Ver el detalle de una solicitud ya resuelta** (corregido 2026-12-02, caso real del usuario: cargó
+> una solicitud con destino/observaciones, quedó Aprobada, y ya no encontraba dónde ver qué había
+> cargado — confundió `Flota → Movimientos`, que es solo lectura de salidas/retornos de portería, con
+> `Flota → Solicitudes`). El bug real: el botón "⚖ Gestionar" (`abrirApro()` en
+> `js/modules/flota-solicitudes.js`, modal `mAPRO`) solo aparecía para solicitudes `PENDIENTE` — una
+> vez Aprobada/Rechazada, la fila se quedaba sin ningún botón para volver a ver destino/observaciones/
+> OT, solo quedaba "🗑️" (eliminar). Ahora ese mismo botón sigue presente siempre, como **"👁 Ver"** en
+> vez de "⚖ Gestionar" cuando el estado ya no es Pendiente, y abre el mismo modal en modo solo lectura
+> (`#apro_gestion` — el selector de vehículo a asignar + la nota — y los botones Aprobar/Rechazar se
+> ocultan; el detalle suma vehículo asignado, motivo/nota y quién la resolvió) en vez de bloquear por
+> completo la posibilidad de revisarla.
 
 **Movimientos** *(circuito de portería — no estaba en el borrador original, ver 4.4)*
 | Campo | Tipo | Notas |
@@ -1058,12 +1071,33 @@ legal de aceptación tácita, con un salto de página simple si no entra en la h
 PDF desde la lista (📄) siempre usa el valor más reciente guardado, a diferencia de la foto adjunta (que
 nunca se persiste, ver arriba).
 
+**CUIT del proveedor** (`cuit`, ver [`sql/035_notas_pedido_cuit.sql`](sql/035_notas_pedido_cuit.sql)) —
+pedido explícito del usuario, 2026-12-01. Un campo de texto libre (`np_cuit`, junto a Fecha/O.T.) que se
+**precarga solo** (`precargarCuitDesdeProveedor()`) cuando el proveedor tipeado/elegido coincide con una
+ficha de `compras_proveedores` que ya tiene CUIT cargado (sincronizado desde Tango, ver sección 7.0) —
+sin pisar un valor que ya se haya tipeado a mano, mismo criterio que el tipo de cambio en Cotizaciones. Se
+dispara tanto al elegir una sugerencia del autocomplete como al salir del campo Proveedor con el nombre
+completo tipeado a mano, para cubrir los dos flujos de carga. En el PDF se imprime chico, debajo de
+"Sres. {proveedor}". Es editable igual que cualquier otro campo del modal — una ficha de proveedor sin
+CUIT sincronizado (o un contratista sin ficha, ver sección 15.8) no bloquea nada, simplemente no hay
+nada para precargar.
+
+**`compras_proveedores.cuit` puede no existir todavía** — es parte de
+[`sql/025_proveedores_tango_api.sql`](sql/025_proveedores_tango_api.sql), una migración marcada
+"todavía falta correr" (ver sección 18) que efectivamente **no se había corrido**: un error real lo
+confirmó, 2026-12-01 ("column compras_proveedores.cuit does not exist"), con la lista entera de Notas de
+Pedido rota por un campo que solo sirve para precargar el CUIT. `cargarProveedoresConCuit()` ahora
+intenta pedir `id,nombre,cuit` y, si esa consulta falla, cae a pedir solo `id,nombre` — el resto del
+módulo sigue funcionando igual, la precarga de CUIT simplemente no tiene nada que ofrecer hasta que se
+corra esa migración. Mismo criterio aplicado en Ingeniería Tercerizada (sección 15.9).
+
 ### 8.4 Modelo de datos
 
-Cuatro migraciones (ver [`sql/007_notas_pedido.sql`](sql/007_notas_pedido.sql),
+Cinco migraciones (ver [`sql/007_notas_pedido.sql`](sql/007_notas_pedido.sql),
 [`sql/009_entrega_parcial.sql`](sql/009_entrega_parcial.sql),
-[`sql/029_notas_pedido_cerrada.sql`](sql/029_notas_pedido_cerrada.sql) y
-[`sql/032_notas_pedido_nota_aclaratoria.sql`](sql/032_notas_pedido_nota_aclaratoria.sql) —
+[`sql/029_notas_pedido_cerrada.sql`](sql/029_notas_pedido_cerrada.sql),
+[`sql/032_notas_pedido_nota_aclaratoria.sql`](sql/032_notas_pedido_nota_aclaratoria.sql) y
+[`sql/035_notas_pedido_cuit.sql`](sql/035_notas_pedido_cuit.sql) —
 `sql/008_usuarios.sql` es el login, ver sección 11 — y `sql/schema.sql` para el estado final), sin RLS
 (mismo criterio que el resto de `compras_*`):
 
@@ -2230,6 +2264,7 @@ tablero-compras/
 │       ├── cotizaciones.js  (Cotizaciones — se alimenta de Capataz y de Proveedores, ver sección 9)
 │       ├── materot.js  (OT — Cotizado/Planificado/Solicitado/Comprado en KGS + costo/presupuesto en USD, ver sección 13; fusiona y reemplaza al viejo ot.js, ver 13.14)
 │       ├── consolidado.js  (Consolidado de Compras — confirmado por proveedor y por semana, ver sección 14)
+│       ├── ing-terceriza.js  (Ingeniería Tercerizada — encargos a ingeniería externa, ver sección 15)
 │       ├── parametrizacion.js  (Parametrización — alta de perfiles y módulos habilitados, ver sección 12)
 │       └── dolar.js  (Dólar histórico — sync con ArgentinaDatos, sin tablas propias de otros módulos, ver sección 12.5)
 ├── Excels/                (archivos de ejemplo de OC, Stock y NP — en .gitignore, no se suben al repo)
@@ -2269,7 +2304,11 @@ tablero-compras/
     ├── 029_notas_pedido_cerrada.sql
     ├── 030_dolar_historico.sql
     ├── 031_materot_presupuesto.sql
-    └── 032_notas_pedido_nota_aclaratoria.sql
+    ├── 032_notas_pedido_nota_aclaratoria.sql
+    ├── 033_ing_tercerizada.sql
+    ├── 034_ing_terceriza_vinculo_valorhora.sql
+    ├── 035_notas_pedido_cuit.sql
+    └── 036_ing_terceriza_contratista_proveedor.sql
 ```
 
 > `porteria.html` y `solicitud.html` son entry points separados (audiencias distintas: portero de
@@ -2296,7 +2335,7 @@ interfaz**: se ocultan del nav los grupos de módulos que el perfil no tiene hab
 que el PIN de siempre (para que la persona no navegue a algo que no le corresponde, no como defensa
 contra alguien con conocimientos técnicos). Implementarlo de verdad (que ni con la anon key se pueda
 leer/escribir un módulo sin permiso) requeriría sumar Supabase Auth + RLS por tabla en las ~30 tablas
-`compras_*` — un cambio grande, que queda afuera de esta versión (sigue como TBD en la sección 16).
+`compras_*` — un cambio grande, que queda afuera de esta versión (sigue como TBD en la sección 17).
 
 ### 12.2 Modelo de datos — `sql/019_usuarios_modulos.sql`
 
@@ -2613,7 +2652,7 @@ detalle de OT. A diferencia del resto del módulo, este dato **no sale de Capata
   nombre de proyecto/cliente, no solo por número de OT. El tooltip del badge "+N adicionales" lista
   también el nombre de cada hija, cuando está cargado.
 - El menú exacto de Tango para bajar este export no está confirmado con el usuario — pendiente (ver
-  sección 16).
+  sección 17).
 
 ### 13.5 Vistas
 
@@ -3041,7 +3080,7 @@ Lógicamente la idea sería poder comparar presupuestado vs. comprado/asignado".
 "presupuesto" del módulo era `cant_cotiz`/`kg_cotiz` — en **kg**, viene solo del export de Capataz (ver
 13.1/13.10). Esto es distinto: un monto en **dinero**, que Presupuestos arma aparte en un PDF que el
 módulo no puede leer todavía — por eso se carga a mano, con la idea explícita de automatizarlo más
-adelante (ver TBD en sección 16).
+adelante (ver TBD en sección 17).
 
 **Primera versión (descartada el mismo día): un monto único por OT.** El primer diseño pedía un solo
 total en ARS o USD por OT, con una fecha para convertir. El usuario, al ver el modal, aclaró que en
@@ -3175,7 +3214,7 @@ claro en qué unidad se está cargando/leyendo cada precio.
 **Carga masiva puntual desde los PDF de presupuesto reales (2026-11-05):** pedido explícito del usuario
 — "en la carpeta OT tiene las OT con su número, dentro de cada carpeta hay un archivo que se llama 3,
 en ese está el valor de cada ítem con el que se cotizó, ¿podrás agregarmelo a la tabla de Supabase?".
-Confirma y resuelve la pregunta abierta de la sección 16 ("¿tiene el PDF un formato lo bastante regular
+Confirma y resuelve la pregunta abierta de la sección 17 ("¿tiene el PDF un formato lo bastante regular
 como para parsearlo?") — **sí**: cada carpeta `OT/<número>/` tiene 5 PDF numerados (`1`-`5`) que son el
 paquete estándar de reportes de presupuesto de Tango (RESUMEN GENERAL / ITEMS DEL PROYECTO / PLANILLA DE
 MATERIALES DE ITEMS / PRESUPUESTO DE PROYECTO / PLANILLA DE MATERIALES DE ITEMS TOTAL — códigos de
@@ -3187,7 +3226,7 @@ de cada Item, así que `Precio` ya está en dólares, sin conversión).
 Se procesaron a mano las 15 carpetas existentes (546, 550, 551, 563, 582, 583, 584, 592, 595, 596, 597,
 598, 602, 604, 617) — fue una carga puntual vía API directa a `compras_materot_presupuesto_precios`
 (`upsert` por lotes), **no** una funcionalidad nueva del tablero (no hay botón "Cargar PDF" en el módulo,
-ver TBD sección 16 — parsear un PDF en el navegador es más trabajoso que un Excel con SheetJS y no se
+ver TBD sección 17 — parsear un PDF en el navegador es más trabajoso que un Excel con SheetJS y no se
 pidió para esta vuelta). Dos decisiones tomadas al procesar:
 - **OT efectiva, no la carpeta**: `551` y `563` son hijas de `550` y `435` respectivamente en
   `compras_materot_ot_grupos` (ver 13.3) — sus precios se cargaron bajo el `n_ot` de la madre, nunca bajo
@@ -3474,7 +3513,279 @@ Cotizaciones. `cargarTodo()` en `js/modules/consolidado.js` solo trae los ítems
 - **Sin vínculo con Notas de Pedido ni con Orden de Compra todavía** — es un panorama de lo ya
   decidido/confirmado en Cotizaciones, no genera ni cierra nada en otros módulos.
 
-## 15. Notas específicas de entorno
+## 15. Módulo: Ingeniería Tercerizada `[DETALLADO]`
+
+Pedido explícito del usuario (2026-12-01), con tres mails/planillas reales de referencia adjuntos:
+"Estamos tercerizando ingeniería a una persona conocida que trabajó con nosotros. Ahora se jubiló y está
+trabajando desde su casa con algunos proyectos cuando tenemos demasiadas cosas para hacer en ingeniería.
+Sucede que tengo que controlar un poco los trabajos que hace, el rendimiento que tiene, para medir un
+poco la calidad de su trabajo y saber que le estamos pagando de forma correcta." + "yo como le hago una
+orden de compra a este muchacho, no le pongo precio a las horas... le paso un monto final" + "algo que
+me sirva para medir y que el directorio le dé un dato si vale la pena o no contratar ingeniería afuera".
+Sin relación con ningún otro módulo del tablero ni con Tango/Capataz — es 100% carga manual, porque el
+encargo nace de un mail/planilla que el propio usuario arma a mano, no de un export de un sistema externo
+con formato estable.
+
+### 15.1 El caso real
+
+El contratista (hoy uno solo, "Ricardo" — ver 15.4) es un ingeniero jubilado al que se le tercerizan
+encargos puntuales de **modelado 3D con Tekla** (sin planos) cuando Ingeniería propia no da abasto. Se le
+paga un **monto final fijo por encargo** (no por hora — "no le pongo precio a las horas... le paso un
+monto final"), así que la OC real en Tango no tiene ningún desglose de horas/precio que se pueda leer.
+Dos mails reales de ejemplo (uno por una sola estructura urgente, otro con una planilla de 4 estructuras
+del mes) muestran el dato que el usuario ya calcula a mano antes de encargar algo: **OT, Cliente,
+Tipología, fecha de entrega, Kilos (aprox., según ingeniería básica del cliente), rendimiento estimado
+(kg/hora) y horas estimadas de trabajo** (= kg ÷ rendimiento). No hay ningún dato "real" reportado por el
+contratista — ni horas trabajadas ni kilos exactos — más allá de cuándo entrega cada estructura.
+
+### 15.2 Qué se preguntó antes de construir (las tres decisiones de diseño, no inferibles)
+
+Antes de tocar código se le preguntaron tres cosas explícitas, las tres resueltas con la opción
+recomendada:
+- **Qué dato "real" se puede cargar**: eligió **solo la fecha real de entrega** (+ kilos reales si
+  cambiaron) — no hay horas reales reportadas, porque el contratista cobra un monto fijo, no por hora.
+  El "ritmo real" se infiere de forma aproximada comparando kg contra los días corridos entre la fecha
+  del pedido y la entrega real (ver 15.3) — nunca se inventan horas reales que no existen.
+- **Si el monto pagado se carga acá**: eligió **sí** — un monto final por pedido (el de la OC real en
+  Tango, tipeado a mano), para poder calcular costo/kg y costo/hora estimada, el dato que le sirve al
+  directorio.
+- **Cómo entra cada encargo nuevo**: eligió **carga manual, un formulario por pedido** (mismo criterio
+  que Notas de Pedido) — no importar el Excel que él arma a mano, porque ese archivo no tiene un formato
+  fijo de un sistema externo (lo arma él mismo cada vez) y un parseo se rompería en cuanto cambiara una
+  columna.
+
+### 15.3 La idea central: "pedido" agrupa una o varias "estructuras"
+
+Un **pedido** es el encargo que se le manda (hoy por mail) — puede ser una sola estructura urgente o un
+lote de varias para todo el mes (como la planilla real de ejemplo, 4 estructuras). Cada **estructura**
+dentro de un pedido tiene: OT, Cliente, Tipología, Descripción, Kg estimado, Rendimiento estimado (kg/h,
+de donde se deriva **Horas estimadas** = kg ÷ rendimiento, igual cuenta que ya hacía el usuario a mano en
+su planilla), Fecha de entrega comprometida, y (una vez que se entrega) Fecha de entrega real + Kg real
+(opcional, si varió). Mismo patrón que `compras_notas_pedido` (sección 8.3): un array `items` (jsonb)
+dentro de la fila del pedido, no una tabla hija — no se pidió ningún dato adicional por estructura que
+justificara relacionar tablas.
+
+**Cumplimiento de entrega** (`cumplimiento()` en `js/modules/ing-terceriza.js`): una vez cargada la fecha
+real, se compara contra la comprometida — "A tiempo"/"Adelantado Nd" (verde) o "Atrasado Nd" (rojo). Sin
+fecha real todavía, se usa el mismo semáforo de vencimiento de siempre (`estadoVencimiento()`,
+ámbar/rojo según proximidad) para que una entrega por vencer salte a la vista.
+
+**"Ritmo aprox." (kg/día corrido)** (`ritmoAprox()`): kg (real si se cargó, si no el estimado) ÷ días
+corridos entre la fecha del pedido y la entrega real — **a propósito NO se llama "kg/hora real"**, ni se
+agrega a ningún KPI del Dashboard: es una referencia aproximada por estructura, con un tooltip que
+explica por qué (no hay horas reales reportadas, y si el contratista tenía más de una estructura
+asignada a la vez, el tiempo transcurrido no fue exclusivo de esa — el supuesto de "se dedicó full-time a
+esto" puede ser falso). Se muestra solo en el detalle de cada pedido, nunca como un número agregado que
+sugiera más precisión de la que realmente hay.
+
+### 15.4 Qué muestra el tablero
+
+Mismo patrón de nav colapsable que el resto ("📐 Ing. Tercerizada ▾") con Dashboard + una sola sub-vista
+de administración:
+
+- **Dashboard** (`ingter-dash`) — 6 KPIs: Estructuras pendientes, Entregadas, % entregadas a tiempo (de
+  las ya entregadas), Monto total pagado, Costo promedio por kg y Costo promedio por hora estimada (estos
+  tres últimos solo contemplan pedidos con `monto_pagado` cargado — un pedido sin monto todavía no entra
+  en el promedio, no se inventa un costo). Un gráfico de barras "Kilos procesados por mes" (de la fecha
+  del pedido) + "Monto pagado por mes" (un `.chart-card` por moneda si hay más de una, mismo criterio de
+  siempre de no mezclar ARS/USD). Una tabla **"Próximas entregas"** — todas las estructuras sin fecha real
+  todavía, ordenadas por fecha comprometida, con el semáforo de vencimiento de siempre — para no tener
+  que entrar pedido por pedido a ver qué está por vencer.
+- **Pedidos** (`ingter-pedidos`) — tabla expandible (mismo patrón `.oc-row`/`.oc-detail` que
+  OC/Stock/Proveedores/Notas de Pedido/Consolidado), una fila por pedido (Fecha/Contratista/cantidad de
+  estructuras/Kg/Monto/Estado). Estado del pedido: `PENDIENTE` (ninguna estructura con fecha real
+  todavía), `PARCIAL` (algunas sí) o `ENTREGADO` (todas). El detalle desplegable muestra la tabla de
+  estructuras completa (con el badge de cumplimiento y el "≈ kg/día" de cada una) + el monto pagado/N°
+  de OC/notas del pedido. Botón **"+ Nuevo pedido"** abre el modal `mINGPEDIDO`.
+
+**Un solo modal para todo** (`mINGPEDIDO`, alta y edición): a diferencia de otros módulos que separan
+"crear" de "marcar entregada" en acciones distintas, acá la tabla de ítems del modal YA tiene las columnas
+"Entrega real"/"Kg real" editables desde el principio — así "cargar el avance real de una estructura" es
+simplemente reabrir el pedido con **"✏️ Editar"** y completar esas dos columnas en la fila que corresponda,
+sin necesitar un modal/botón aparte por acción. El monto pagado/N° de OC/notas del pedido también se
+pueden corregir ahí en cualquier momento (ej. cargar el monto recién cuando se emite la OC real, días
+después de crear el pedido).
+
+**Contratista como texto libre, con sugerencias** (`ingp_contratistas_dl`, un `<datalist>` poblado con
+los nombres ya usados en pedidos anteriores) — no hay un catálogo de contratistas aparte: alcanza con un
+campo de texto para el caso real (un solo contratista, "Ricardo"), pero no fuerza a que sea siempre el
+mismo si más adelante se tercerizara con alguien más.
+
+### 15.5 Vínculo manual con Notas de Pedido
+
+Pedido explícito del usuario (2026-12-01), tras una pregunta exploratoria ("no sé si hilarlo con las
+notas de pedido, se puedan machear o algo por el estilo"): un pedido de ingeniería tercerizada es, en los
+hechos, un **servicio** — y Notas de Pedido (sección 8) ya es el mecanismo del tablero para formalizar/
+mandarle ese tipo de encargo a un proveedor. Mismo criterio que Notas de Pedido ↔ Orden de Compra (sección
+8.2): un **link a mano**, no un matching automático — a diferencia de OC↔Cotizaciones (sección 5.6), acá
+no hay ninguna clave de negocio en común confiable (artículo/proveedor_cod) para cruzar solo, y Ricardo ni
+siquiera necesita tener ficha en `compras_proveedores`.
+
+Cada pedido tiene un botón **"🔗 Vincular NP"** (en la fila de "Pedidos", al lado de "✏️ Editar") que abre
+el modal `mVINCULARNP` — buscador por proveedor o N° de Nota de Pedido, con el estado de cada una
+(Pendiente/Vinculada/Cerrada) para elegir la correcta. Vinculado, el botón pasa a **"Desvincular NP {N°}"**.
+El detalle del pedido muestra "Nota de Pedido vinculada: N° X — proveedor Y (estado)" o "Sin vincular".
+Es **unidireccional** — Notas de Pedido no muestra ningún aviso recíproco ("esto es de un pedido de
+ingeniería tercerizada"), mismo alcance que se eligió para OC↔Cotizaciones en su momento (sección 5.6):
+se puede sumar más adelante si hace falta, no se pidió para esta vuelta.
+
+### 15.6 Valor hora — calcular el monto pagado desde las horas estimadas
+
+Pedido explícito del usuario (2026-12-01): "yo en definitiva quiero pagar la hora $15.000 la hora de
+ingeniería, y quisiera poder armar el cálculo ahí también... y yo puedo decir, bueno, no, el valor hora es
+de $15.000, no tener que decirle la orden de compra" — hasta acá `monto_pagado` había que copiarlo a mano
+desde la OC real en Tango; esto suma una forma de llegar a ese número **sin** tener que mirar la OC.
+
+Un campo opcional **"Valor hora"** (`ingp_valor_hora`, ej. $15.000) se precarga solo con el último valor
+cargado en cualquier pedido anterior (`PEDIDOS` viene ordenado por fecha desc — mismo criterio que
+`precargarTipoCambio()` en Cotizaciones, sección 12.6: no se inventa, se repite el último real y se puede
+corregir a mano). Mientras se cargan/editan las estructuras, un preview en vivo debajo de "Monto pagado"
+(`actualizarPreviewMonto()`) muestra "≈ $X (N horas × $Y/h)" — horas totales de **todas** las estructuras
+del formulario (no solo las ya guardadas) × el valor hora — con un botón **"Usar este monto"** que copia
+ese cálculo a "Monto pagado". Es una sugerencia que el usuario aplica con un click, no un auto-llenado
+silencioso: "Monto pagado" sigue siendo un campo común, editable a mano después si el monto final
+terminó siendo otro (ej. una negociación puntual) — mismo criterio que "🔧 Ajustar a barra entera" en
+Cotizaciones (sección 9.1): un botón que calcula y aplica, no dos campos que se pisan solos mientras se
+escribe.
+
+### 15.7 Generar Nota de Pedido desde acá
+
+Pedido explícito del usuario (2026-12-01): "me gustaría que en vez de hacer una nota de pedido [a mano,
+en el otro módulo], la pueda hacer automáticamente desde acá... para poder enviarle, y para que pueda
+facturar, y que de acá mismo pueda armarlo". Además del vínculo manual con una NP ya existente (15.5),
+el botón **"📝 Generar NP"** (al lado de "🔗 Vincular NP", solo visible si el pedido todavía no tiene
+ninguna vinculada) arma y guarda una Nota de Pedido nueva directo desde acá, la vincula sola
+(`nota_pedido_id`) y navega a Notas de Pedido, que descarga el PDF automáticamente — sin que el usuario
+tenga que volver a tipear nada.
+
+**Una línea por estructura, nunca por hora** (`generarNotaPedido()`/`repartirMontoPorEstructura()` en
+`js/modules/ing-terceriza.js`) — pasó por dos correcciones seguidas viendo el PDF real:
+1. La primera versión facturaba una línea por estructura con cantidad = horas estimadas y unidad "Hora"
+   (+ kg/rendimiento en la descripción); el usuario la rechazó al toque: **"hace justo lo que no quiero
+   que haga que le ponga las horas a las que se cotizó"**.
+2. La corrección pasó a **una única línea** con todas las estructuras amontonadas en una sola
+   descripción separadas por punto y coma — el usuario también la rechazó: **"necesito que este
+   ordenado que sean variass lineas... no todo en una sola linea se ve horrible"**.
+
+La versión vigente arma **una línea por estructura** (cantidad 1, unidad "Unidad", descripción
+OT/cliente/tipología/descripción — **sin** kg ni rendimiento) con el **monto total prorrateado** entre
+ellas según el peso de las horas estimadas de cada una (`horas_it / horas_totales × monto_total`), para
+que la NP se lea ordenada sin volver a mostrar el cálculo por hora. El monto total sigue siendo
+`monto_pagado` si ya se cargó, si no `horas_estimadas_total × valor_hora` calculado en silencio (ver
+15.6) — el cálculo por hora sigue siendo **100% interno**, nunca se imprime "Hora" como unidad ni el
+kg/rendimiento de cada estructura en el documento que recibe el contratista. Si ninguna estructura tiene
+horas estimadas (nunca se cargó kg/rendimiento), se reparte en partes iguales en vez de a prorrata. El
+redondeo de cada línea es a 2 decimales salvo la última, que absorbe el resto — así el subtotal de la NP
+coincide exacto con el monto total aunque el prorrateo no dé centavos redondos.
+
+**Proveedor y CUIT, si el contratista tiene ficha** (ver 15.8): si `contratista_proveedor_id` está
+resuelto (o el nombre matchea una ficha real al momento de generar), la NP sale con `proveedor_id` y
+`cuit` (sección 8.3) ya completos — no hace falta volver a tipearlos en Notas de Pedido.
+
+**Nota aclaratoria (cláusula de cumplimiento de plazo) precargada sola** (pedido explícito del usuario,
+2026-12-02: "al tratarse de una ingeniería, automáticamente me ponga esta nota aclaratoria... por
+defecto venga escrita"): el usuario ya venía tipeando a mano, en cada NP de ingeniería, la misma leyenda
+— "si se entrega en término se abona el 100%, si se entrega tarde se aplica un descuento proporcional a
+los días de atraso" (verificado contra una NP real ya cargada, NP-8150, antes de usar este texto: idéntico,
+carácter por carácter). `generarNotaPedido()` ahora completa sola el campo `nota_aclaratoria` (sección
+8.3) con esa misma leyenda (`NOTA_ACLARATORIA_DEFAULT` en `js/modules/ing-terceriza.js`) — sigue siendo
+el mismo campo de texto libre de siempre, así que se puede corregir como cualquier otra NP con el botón
+"📝 Nota" en Notas de Pedido si hace falta, no queda fijo.
+
+**Sin duplicar el motor de PDF ni el logo** (mismo criterio de independencia entre módulos de siempre,
+ver sección 11): `generarNotaPedido()` inserta directo en `compras_notas_pedido` (la misma tabla que usa
+Notas de Pedido, sin importar ninguna de sus funciones) y usa el mismo buzón de deep-link ya existente
+(`irANotaPedidoGenerada()`/`consumirDeepLinkPendiente()` en `js/utils.js`, generalización del mecanismo
+que ya usaba "📈 Buscar proveedor" en Órdenes de Compra, sección 5.6) para avisarle a Notas de Pedido que
+acaba de nacer una NP nueva — ese módulo la detecta al entrar a su sección y descarga el PDF solo
+(`descargarPdf()`, reusada tal cual), sin que Ingeniería Tercerizada necesite conocer `generarPdfNP()` ni
+cargar de nuevo el logo embebido en base64.
+
+**Alcance de esta primera versión**: el `ot`/`fecha_entrega` de la NP generada se completan solo si hay
+un dato claro (todas las OT distintas de las estructuras, juntas separadas por coma; la fecha de entrega
+comprometida más próxima entre todas) — el resto de los campos opcionales de Notas de Pedido (bonificación,
+condiciones de pago, lugar de entrega, entrega parcial, nota aclaratoria) quedan vacíos, para completar a
+mano si hace falta desde el propio módulo Notas de Pedido después de generada.
+
+### 15.8 Contratista desde el catálogo de proveedores
+
+Pedido explícito del usuario (2026-12-01): "quiero que el nombre se pueda seleccionar de los proveedores
+ya q mostafa es un proveedor por ende tiene alta en tango" — el contratista real (Mostafa Ricardo) ya
+tiene ficha en `compras_proveedores` (sincronizada desde Tango, ver sección 7.0), así que no tenía
+sentido seguir sugiriendo solo los nombres usados antes en otros pedidos de este módulo.
+
+`poblarDatalistContratistas()` ahora mezcla **ambas** fuentes — los nombres de `compras_proveedores` y
+los contratistas ya usados en pedidos anteriores sin ficha — mismo criterio que
+`nombresProveedoresSugeridos()` en Notas de Pedido (sección 8.3), duplicado a propósito entre módulos.
+Sigue siendo el mismo `<input>` con `<datalist>` de siempre (no se armó un autocomplete nuevo) — el campo
+sigue siendo texto libre, no se bloquea si el contratista todavía no tiene ficha propia.
+
+`contratista_proveedor_id` (ver [`sql/036_ing_terceriza_contratista_proveedor.sql`](sql/036_ing_terceriza_contratista_proveedor.sql))
+se resuelve por nombre exacto contra `compras_proveedores` recién **al guardar** (`guardarPedido()`),
+mismo mecanismo que ya usa Notas de Pedido para su propio `proveedor_id` — no depende de haber elegido la
+sugerencia con el mouse, alcanza con que el nombre tipeado coincida. Sirve para dos cosas: mostrarlo
+implícitamente resuelto en cualquier parte que lo necesite, y copiar el **CUIT** del proveedor a la Nota
+de Pedido generada (ver 15.7/8.3) sin tener que volver a cargarlo a mano.
+
+### 15.9 Modelo de datos — `sql/033_ing_tercerizada.sql` + `sql/034_ing_terceriza_vinculo_valorhora.sql` + `sql/036_ing_terceriza_contratista_proveedor.sql`
+
+Una sola tabla, `compras_ing_terceriza_pedidos` (ver `sql/schema.sql` para el estado final), sin RLS
+(mismo criterio que el resto de `compras_*`): `contratista`, `contratista_proveedor_id` (FK opcional a
+`compras_proveedores`, resuelto por nombre al guardar — ver 15.8), `fecha` (la fecha del pedido —
+"cuándo se le asignó", usada también como base para el "ritmo aprox." de cada estructura), `items`
+(jsonb, ver 15.3), `moneda`/`monto_pagado` (el monto final de la OC real, opcional — se puede cargar
+después, a mano o con "Usar este monto" de 15.6), `valor_hora` (opcional, $/hora de ingeniería, ver 15.6),
+`oc_ref` (opcional, referencia a la OC real en Tango), `notas` (texto libre) y `nota_pedido_id` (FK
+opcional a `compras_notas_pedido`, `on delete set null` — el vínculo manual o generado de 15.5/15.7; si
+se borra la Nota de Pedido, el pedido de ingeniería no se borra, solo pierde el vínculo).
+
+`nota_pedido_id`, `valor_hora` y `contratista_proveedor_id` quedaron en migraciones aparte (**034** y
+**036**) en vez de sumarse al `create table` de 033: para cuando se construyeron esas funcionalidades, el
+usuario ya había corrido 033 en la base real — como esa migración usa `create table if not exists`,
+volver a correrla no agrega columnas a una tabla que ya existe (quedó en evidencia con un error real:
+"Could not find the 'valor_hora' column... in the schema cache"). 034/036 las suman con `alter table ...
+add column if not exists`, seguro de repetir.
+
+**`guardarPedidoEnBase()` tolera que 036 todavía no esté corrida**: si el insert/update falla
+puntualmente por `contratista_proveedor_id` (columna inexistente), reintenta sin ese campo en vez de
+bloquear la carga/edición de todo el pedido — mismo criterio que `cargarProveedoresConCuit()` en 8.3/8.4
+para el CUIT, que tampoco está disponible hasta correr 025.
+
+### 15.10 Decisiones tomadas y alcance actual
+
+- **Sin horas reales ni rendimiento "real" preciso** — confirmado explícitamente con el usuario (ver
+  15.2): el contratista no reporta horas, cobra un monto fijo. El único proxy de rendimiento real es el
+  "ritmo aprox. (kg/día corrido)" de 15.3, mostrado con su propia aclaración de que es aproximado.
+- **Carga 100% manual, sin importar ningún Excel** — el archivo que el usuario arma a mano para mandarle
+  el encargo al contratista es una referencia suya, no un export de sistema externo con formato
+  garantizado (a diferencia de Tango/Capataz en el resto del tablero) — preguntado explícitamente antes
+  de construir, ver 15.2.
+- **El monto pagado vive por pedido, no por estructura** — el contratista cobra un monto final por todo
+  el lote que se le encarga (puede ser una sola estructura o varias del mismo mes), no por cada una por
+  separado — consistente con los dos mails de ejemplo reales.
+- **Vínculo manual con Notas de Pedido, sin matching automático ni con Órdenes de Compra** — ver 15.5. El
+  N°/ref. de OC (`oc_ref`) sigue siendo solo texto libre de referencia, no un vínculo real contra
+  `compras_oc_lineas` — la OC de un contratista tercerizado de ingeniería no es un artículo de catálogo,
+  no tendría con qué cruzarse ahí.
+- **"Valor hora" es un número sugerido, no un auto-llenado** (ver 15.6) — "Monto pagado" sigue siendo un
+  campo común que se puede editar a mano en cualquier momento, el preview solo ofrece aplicarlo con un
+  click.
+- **"Generar NP" solo arma líneas por hora o una sola línea plana** (ver 15.7) — no replica estructura
+  por estructura con su propio precio individual cuando no hay `valor_hora`, porque el único dato de
+  plata disponible en ese caso es el monto total del pedido, no un precio por estructura.
+
+### 15.11 Ideas pendientes, no implementadas todavía
+
+- Si en algún momento el contratista empezara a reportar horas reales (ej. una planilla propia de horas
+  por estructura), se podría sumar un campo `horas_reales` por estructura y reemplazar el "ritmo aprox."
+  de 15.3 por un rendimiento real de verdad (kg/hora real vs. estimado) — hoy no existe esa fuente de
+  datos, así que no se inventó.
+- Sin tarifa estándar de referencia (ej. "¿cuánto costaría esto mismo con Ingeniería propia?") para
+  comparar contra el costo/kg y costo/hora de acá — el usuario pidió "que el directorio le dé un dato" a
+  partir de estos números, pero no se definió todavía contra qué compararlos exactamente.
+- Sin aviso recíproco en Notas de Pedido cuando una NP nace de "Generar NP" (ver 15.7) — ese módulo no
+  sabe que esa NP puntual viene de un pedido de ingeniería tercerizada, mismo alcance unidireccional que
+  ya se eligió para el vínculo manual (15.5).
 
 - Dijiste que vas a trabajar este proyecto en **Antigravity** (cuenta de la empresa). Ojo con un detalle
   que ya tenemos registrado de tu workflow: **Antigravity no carga `CLAUDE.md` automáticamente** — usa
@@ -3484,7 +3795,7 @@ Cotizaciones. `cargarTodo()` en `js/modules/consolidado.js` solo trae los ítems
   `CLAUDE.md`. Lo más simple: mantener el contenido en `CLAUDE.md` y tener una copia (o symlink) como
   `AGENTS.md`.
 
-## 16. Decisiones abiertas (TBD)
+## 17. Decisiones abiertas (TBD)
 
 Ya decidido al construir el módulo Flota (2026-08-04):
 - [x] Esquema de datos: se migró al diseño de la sección 4.4 (`compras_vehiculos` separado de
@@ -3653,6 +3964,34 @@ Ya decidido al agregar la nota aclaratoria a Notas de Pedido (2026-11-06):
 - [x] Editable en cualquier momento, no solo al crear la NP — botón "📝 Nota" disponible sin importar el
   estado (Pendiente/Vinculada/Cerrada), además del campo en el modal de alta — mismo lugar.
 
+Ya decidido al construir el módulo Ingeniería Tercerizada (2026-12-01):
+- [x] El único dato "real" disponible es la **fecha de entrega real** (+ kg reales si cambiaron) — sin
+  horas reales reportadas, el contratista cobra un monto fijo, no por hora. El rendimiento real se
+  aproxima con "kg/día corrido" (no "kg/hora"), mostrado solo por estructura, nunca como KPI agregado —
+  preguntado explícitamente antes de construir, ver sección 15.2.
+- [x] El monto pagado **sí** se carga en el módulo (por pedido, no por estructura) para calcular costo
+  por kg y por hora estimada — misma pregunta, mismo lugar.
+- [x] Carga manual (un formulario por pedido, mismo patrón que Notas de Pedido), **no** importar el
+  Excel que el usuario arma a mano — ese archivo no tiene un formato fijo de sistema externo (Tango/
+  Capataz), así que un parseo se rompería en cuanto cambiara una columna — misma pregunta, mismo lugar.
+- [x] Vínculo manual con Notas de Pedido (botón "🔗 Vincular NP", igual criterio que Notas de Pedido ↔
+  Orden de Compra), sin matching automático — pedido explícito del usuario tras una pregunta
+  exploratoria, ver sección 15.5.
+- [x] "Valor hora" ($/hora de ingeniería) calcula una sugerencia de monto a partir de las horas ya
+  estimadas, con un botón para aplicarla a "Monto pagado" — no reemplaza ese campo por un cálculo
+  automático que se pise solo, sigue siendo editable a mano — ver sección 15.6.
+- [x] "Generar NP" crea la Nota de Pedido directo desde acá y descarga el PDF sola, sin duplicar el
+  motor de PDF/logo de Notas de Pedido — pedido explícito del usuario, ver sección 15.7.
+- [x] La NP generada **nunca** factura por hora ni expone kg/rendimiento — siempre una sola línea con
+  el monto total (corregido tras ver el PDF real, el usuario rechazó la primera versión con una línea
+  por hora: "hace justo lo que no quiero que haga que le ponga las horas a las que se cotizó") — ver
+  sección 15.7.
+- [x] "Contratista" en Ingeniería Tercerizada sugiere también los proveedores con ficha propia
+  (`compras_proveedores`, ej. Mostafa Ricardo, ya dado de alta en Tango), resuelto por nombre al
+  guardar — pedido explícito del usuario, ver sección 15.8.
+- [x] Notas de Pedido suma un campo CUIT (texto libre, precargado solo si el proveedor elegido ya lo
+  tiene en su ficha) — pedido explícito del usuario, ver sección 8.3.
+
 Todavía sin decidir:
 - [ ] Materiales OT: sumar un importador en el tablero para el PDF de presupuesto — se confirmó
   (2026-11-05, ver 13.13) que el archivo `3` de cada carpeta `OT/<número>/` tiene un formato Tango
@@ -3687,7 +4026,7 @@ Todavía sin decidir:
   por OT a un costo real en pesos, y falta definir de dónde sale el presupuesto de horas/costo por OT
   contra el que comparar (no existe esa fuente de datos en ningún tablero todavía).
 
-## 17. Próximos pasos sugeridos
+## 18. Próximos pasos sugeridos
 
 1. Correr `sql/schema.sql` contra el proyecto Supabase real (ya hecho — tablas `compras_*` creadas).
 2. Correr [`sql/002_seguros_archivo.sql`](sql/002_seguros_archivo.sql) (ya hecho) y
@@ -3746,7 +4085,10 @@ Todavía sin decidir:
     crea la relación muchos-a-muchos de la nueva agenda y migra las asignaciones anteriores
     (**todavía falta correr en la base real**).
 24. Correr [`sql/025_proveedores_tango_api.sql`](sql/025_proveedores_tango_api.sql) — agrega a la ficha
-    los campos maestros que se toman de Tango API (**todavía falta correr en la base real**).
+    los campos maestros que se toman de Tango API, entre ellos `cuit` (**todavía falta correr en la base
+    real** — confirmado con un error real, 2026-12-01: "column compras_proveedores.cuit does not exist",
+    al entrar a Notas de Pedido después de sumarle el campo CUIT, sección 8.3 — hasta que se corra, tanto
+    Notas de Pedido como Ingeniería Tercerizada van a fallar al cargar la lista de proveedores).
 25. Correr [`sql/026_proveedores_sync_tango.sql`](sql/026_proveedores_sync_tango.sql) — asegura los
     campos de teléfono/email y el índice único requerido por el upsert del actualizador unificado
     (**todavía falta correr en la base real**).
@@ -3774,9 +4116,24 @@ Todavía sin decidir:
     agrega `nota_aclaratoria` a `compras_notas_pedido` para la leyenda que se imprime en el PDF (ver
     sección 8.3) (**todavía falta correr en la base real** — hasta que se corra, el botón "📝 Nota" y el
     campo del modal de alta van a fallar porque la columna no existe).
-32. Probar el circuito completo: pedir vehículo (solicitud.html) → aprobar y asignar (index.html) →
+32. Correr [`sql/033_ing_tercerizada.sql`](sql/033_ing_tercerizada.sql) — crea
+    `compras_ing_terceriza_pedidos` para el nuevo módulo Ingeniería Tercerizada (ver sección 15)
+    (**ya corrida** — confirmado con un error real, "Could not find the 'valor_hora' column... in the
+    schema cache", solo posible si la tabla ya existía).
+33. Correr [`sql/034_ing_terceriza_vinculo_valorhora.sql`](sql/034_ing_terceriza_vinculo_valorhora.sql) —
+    agrega `nota_pedido_id` y `valor_hora` a `compras_ing_terceriza_pedidos` (ver sección 15.9)
+    (**todavía falta correr en la base real** — hasta que se corra, "🔗 Vincular NP"/"📝 Generar NP" y el
+    campo "Valor hora" van a fallar al guardar porque esas columnas no existen).
+34. Correr [`sql/035_notas_pedido_cuit.sql`](sql/035_notas_pedido_cuit.sql) — agrega `cuit` a
+    `compras_notas_pedido` (ver sección 8.3) (**todavía falta correr en la base real** — hasta que se
+    corra, el campo "CUIT" del modal de alta va a fallar al guardar porque la columna no existe).
+35. Correr [`sql/036_ing_terceriza_contratista_proveedor.sql`](sql/036_ing_terceriza_contratista_proveedor.sql) —
+    agrega `contratista_proveedor_id` a `compras_ing_terceriza_pedidos` (ver sección 15.9)
+    (**todavía falta correr en la base real** — hasta que se corra, guardar/editar un pedido va a fallar
+    porque la columna no existe).
+36. Probar el circuito completo: pedir vehículo (solicitud.html) → aprobar y asignar (index.html) →
    registrar salida/retorno (porteria.html) → ver el movimiento reflejado en el dashboard.
-33. Evaluar RLS (Row Level Security) en las tablas `compras_*` — hoy cualquiera con el link de
+37. Evaluar RLS (Row Level Security) en las tablas `compras_*` — hoy cualquiera con el link de
    `solicitud.html`/`porteria.html` puede leer/escribir todas las tablas, sin ningún login de por medio.
-34. Ir completando los módulos `[TBD]` de la sección 3 a medida que los necesites, usando el módulo
+38. Ir completando los módulos `[TBD]` de la sección 3 a medida que los necesites, usando el módulo
    Flota (carpeta `js/modules/`) como plantilla.

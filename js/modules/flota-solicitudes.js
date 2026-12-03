@@ -29,7 +29,7 @@ export async function render() {
     <td>${s.ot || '–'}</td>
     <td><span class="badge ${badgeMap[s.estado] || ''}">${s.estado}</span></td>
     <td>
-      ${s.estado === 'PENDIENTE' ? `<button class="bsm y" onclick="window.flotaSolicitudes.abrirApro('${s.id}')">⚖ Gestionar</button>` : ''}
+      <button class="bsm ${s.estado === 'PENDIENTE' ? 'y' : ''}" onclick="window.flotaSolicitudes.abrirApro('${s.id}')">${s.estado === 'PENDIENTE' ? '⚖ Gestionar' : '👁 Ver'}</button>
       <button class="bsm d" onclick="window.flotaSolicitudes.eliminarSolicitud('${s.id}')">🗑️</button>
     </td>
   </tr>`).join('');
@@ -43,23 +43,45 @@ async function eliminarSolicitud(id) {
   render();
 }
 
+// Pedido explícito del usuario (2026-12-02): una vez APROBADA/RECHAZADA,
+// el botón "⚖ Gestionar" desaparecía (ver renderLista()) y no quedaba
+// ninguna forma de volver a ver destino/observaciones/OT que se habían
+// cargado — "no puedo ver el detalle... no sé dónde puedo ver qué cargué
+// en esa solicitud". Ahora el mismo modal sirve para gestionar (Pendiente)
+// o solo ver el detalle ya resuelto (Aprobada/Rechazada): en este segundo
+// caso se oculta el selector de vehículo/nota y los botones Aprobar/
+// Rechazar, y el detalle suma qué se asignó/resolvió.
 async function abrirApro(id) {
   const { data: s } = await SB.from('compras_solicitudes').select('*').eq('id', id).single();
   if (!s) return;
+  const esPendiente = s.estado === 'PENDIENTE';
   document.getElementById('apro_id').value = id;
+  const titulo = document.getElementById('apro_titulo');
+  if (titulo) titulo.textContent = esPendiente ? 'Gestionar Solicitud' : 'Detalle de la Solicitud';
   document.getElementById('apro_detail').innerHTML = `
     <strong>Solicitante:</strong> ${s.solicitante} (${s.sector})<br>
     <strong>Fechas:</strong> ${fmt(s.fecha_uso)}${s.fecha_devolucion ? ' → ' + fmt(s.fecha_devolucion) : ''}<br>
     <strong>Vehículo solicitado:</strong> ${s.vehiculo_sugerido || s.vehiculo_desc || '–'}<br>
     <strong>OT:</strong> ${s.ot || '–'}<br>
     <strong>Destino:</strong> ${s.destino || '–'}<br>
-    <strong>Observaciones:</strong> ${s.observacion || '–'}`;
-  await loadVCS();
-  document.getElementById('apro_vc').innerHTML =
-    '<option value="">Seleccionar vehículo a asignar...</option>' +
-    VCS.map(v => `<option value="${v.id}" data-desc="${v.patente} – ${descVehiculo(v)}">${v.patente} – ${descVehiculo(v)} [${v.estado}]</option>`).join('');
-  if (s.vehiculo_id) document.getElementById('apro_vc').value = s.vehiculo_id;
-  document.getElementById('apro_nota').value = '';
+    <strong>Observaciones:</strong> ${s.observacion || '–'}
+    ${!esPendiente ? `<br><strong>Vehículo asignado:</strong> ${s.vehiculo_asignado_desc || '–'}
+    <br><strong>${s.estado === 'RECHAZADO' ? 'Motivo de rechazo' : 'Nota'}:</strong> ${s.motivo_rechazo || '–'}
+    <br><strong>Resuelto por:</strong> ${s.aprobado_por || '–'}` : ''}`;
+
+  const bloqueGestion = document.getElementById('apro_gestion');
+  if (bloqueGestion) bloqueGestion.style.display = esPendiente ? '' : 'none';
+  document.getElementById('btn-apro-rechazar').style.display = esPendiente ? '' : 'none';
+  document.getElementById('btn-apro-aprobar').style.display = esPendiente ? '' : 'none';
+
+  if (esPendiente) {
+    await loadVCS();
+    document.getElementById('apro_vc').innerHTML =
+      '<option value="">Seleccionar vehículo a asignar...</option>' +
+      VCS.map(v => `<option value="${v.id}" data-desc="${v.patente} – ${descVehiculo(v)}">${v.patente} – ${descVehiculo(v)} [${v.estado}]</option>`).join('');
+    if (s.vehiculo_id) document.getElementById('apro_vc').value = s.vehiculo_id;
+    document.getElementById('apro_nota').value = '';
+  }
   om('mAPRO');
 }
 

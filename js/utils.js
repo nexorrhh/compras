@@ -116,6 +116,7 @@ export const MODULOS_APP = [
   { key: 'cot', label: '🧮 Cotizaciones' },
   { key: 'materot', label: '🏷️ OT' },
   { key: 'consol', label: '💰 Consolidado' },
+  { key: 'ingter', label: '📐 Ing. Tercerizada' },
   { key: 'param', label: '⚙️ Parametrización' },
 ];
 
@@ -252,4 +253,14 @@ export function consumirDeepLinkPendiente(destino) {
   const d = deepLinkPendiente;
   deepLinkPendiente = null;
   return d;
+}
+
+// Mismo buzón, para "Generar Nota de Pedido" desde Ingeniería
+// Tercerizada (sección 15.5, pedido explícito del usuario, 2026-12-01):
+// la NP se inserta directo en compras_notas_pedido (misma tabla, sin
+// importar funciones de notas-pedido.js) y se navega ahí para que el
+// módulo descargue el PDF solo, sin duplicar el motor de PDF/logo acá.
+export function irANotaPedidoGenerada(notaId) {
+  deepLinkPendiente = { destino: 'np-lista', notaId };
+  document.querySelector('.nav-item[data-sec="np-lista"]')?.click();
 }

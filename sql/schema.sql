@@ -297,6 +297,11 @@ create table compras_notas_pedido (
   -- momento (estado PENDIENTE, VINCULADA o CERRADA), a diferencia de
   -- "adjuntos" que es solo información interna y nunca se imprime.
   nota_aclaratoria text,
+  -- CUIT del proveedor, impreso junto a "Sres." en el PDF (ver
+  -- sql/035_notas_pedido_cuit.sql y CLAUDE.md sección 8.3) — precargado
+  -- solo si el proveedor elegido ya tiene CUIT en su ficha, pero texto
+  -- libre editable.
+  cuit text,
   created_at timestamptz not null default now()
 );
 
@@ -478,6 +483,34 @@ create table compras_materot_presupuesto_precios (
   actualizado_en timestamptz not null default now(),
   primary key (n_ot, cod_articulo)
 );
+
+-- Ingeniería Tercerizada (ver sql/033_ing_tercerizada.sql y CLAUDE.md
+-- sección 15) — un pedido agrupa una o varias estructuras (items
+-- jsonb, mismo patrón que compras_notas_pedido), con un monto final
+-- pagado (sin desglose por hora) para calcular costo/kg y costo/hora.
+-- `nota_pedido_id` es un vínculo manual opcional con una Nota de
+-- Pedido real (mismo criterio que Notas de Pedido ↔ Orden de Compra) o
+-- se genera automáticamente desde acá. `valor_hora` es la tarifa
+-- $/hora de ingeniería, para calcular `monto_pagado` desde las horas
+-- estimadas en vez de copiarlo a mano de la OC real.
+create table compras_ing_terceriza_pedidos (
+  id uuid primary key default gen_random_uuid(),
+  contratista text not null,
+  -- Resuelto por nombre exacto contra compras_proveedores al guardar
+  -- (sql/036_ing_terceriza_contratista_proveedor.sql) — no ata la carga
+  -- a que el contratista ya tenga ficha, sigue siendo texto libre.
+  contratista_proveedor_id uuid references compras_proveedores(id) on delete set null,
+  fecha date not null,
+  items jsonb not null default '[]'::jsonb,
+  moneda text not null default 'ARS',
+  monto_pagado numeric,
+  valor_hora numeric,
+  oc_ref text,
+  notas text,
+  nota_pedido_id uuid references compras_notas_pedido(id) on delete set null,
+  created_at timestamptz not null default now()
+);
+create index idx_ing_terceriza_pedidos_fecha on compras_ing_terceriza_pedidos (fecha);
 
 -- ------------------------------------------------------------
 -- ÍNDICES

@@ -24,6 +24,7 @@ import * as notasPedido from './modules/notas-pedido.js';
 import * as cotizaciones from './modules/cotizaciones.js';
 import * as materot from './modules/materot.js';
 import * as consolidado from './modules/consolidado.js';
+import * as ingTerceriza from './modules/ing-terceriza.js';
 import * as parametrizacion from './modules/parametrizacion.js';
 import * as dolar from './modules/dolar.js';
 
@@ -38,6 +39,7 @@ const MODULES = {
   'cot-historial': cotizaciones,
   'materot-dash': materot, 'materot-cards': materot, 'materot-grupos': materot,
   'consol-dash': consolidado, 'consol-semanas': consolidado,
+  'ingter-dash': ingTerceriza, 'ingter-pedidos': ingTerceriza,
   'param-usuarios': parametrizacion,
   'param-dolar': dolar,
 };

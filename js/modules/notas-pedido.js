@@ -14,7 +14,7 @@
 // mostrando el módulo de Órdenes de Compra. Ver CLAUDE.md.
 // ============================================================
 import { SB } from '../supabase-client.js';
-import { toast, om, cm, fmt, today, fetchAll, escAttr, escJsArg } from '../utils.js';
+import { toast, om, cm, fmt, today, fetchAll, escAttr, escJsArg, consumirDeepLinkPendiente } from '../utils.js';
 import { getUsuarioActual } from '../login.js';
 
 let NOTAS = [];
@@ -56,10 +56,22 @@ const EMPRESA = {
 // ------------------------------------------------------------
 // Carga de datos
 // ------------------------------------------------------------
+// El CUIT (sql/025_proveedores_tango_api.sql) es un campo opcional de la
+// ficha de proveedor, sin relación con el resto de esta lista — si esa
+// migración todavía no se corrió en la base real, no tiene sentido que
+// tire abajo TODA la lista de Notas de Pedido por un campo que solo
+// sirve para precargar el CUIT (ver sección 8.3). Se cae a pedir sin esa
+// columna; la precarga simplemente no tiene nada que ofrecer hasta que
+// se corra esa migración.
+async function cargarProveedoresConCuit() {
+  const conCuit = await fetchAll(() => SB.from('compras_proveedores').select('id,nombre,cuit').order('nombre'));
+  if (!conCuit.error) return conCuit;
+  return fetchAll(() => SB.from('compras_proveedores').select('id,nombre').order('nombre'));
+}
 async function cargarTodo() {
   const [np, pv, oc] = await Promise.all([
     fetchAll(() => SB.from('compras_notas_pedido').select('*').order('numero', { ascending: false })),
-    fetchAll(() => SB.from('compras_proveedores').select('id,nombre').order('nombre')),
+    cargarProveedoresConCuit(),
     fetchAll(() => SB.from('compras_oc_lineas').select('orden_compra,proveedor_nombre,fecha,importe,cant_recibida,cant_pendiente,precio_unitario,articulo_desc,cant_pedida')),
   ]);
   const error = np.error || pv.error || oc.error;
@@ -167,6 +179,15 @@ function filtrarSugerenciasProveedor() {
   box.style.display = '';
 }
 
+// Precarga el CUIT solo si coincide un proveedor con ficha propia y el
+// campo todavía está vacío (no pisa un CUIT ya tipeado a mano) — mismo
+// criterio de "no inventar, no pisar lo manual" de siempre.
+function precargarCuitDesdeProveedor(nombre) {
+  const cuitInput = document.getElementById('np_cuit');
+  if (!cuitInput || cuitInput.value.trim()) return;
+  const prov = PROVEEDORES.find(p => p.nombre === nombre);
+  if (prov?.cuit) cuitInput.value = prov.cuit;
+}
 function initAutocompleteProveedor() {
   const input = document.getElementById('np_proveedor');
   const box = document.getElementById('np_proveedor_sug');
@@ -179,9 +200,14 @@ function initAutocompleteProveedor() {
     e.preventDefault();
     input.value = item.dataset.nombre;
     box.style.display = 'none';
+    precargarCuitDesdeProveedor(item.dataset.nombre);
   });
-  // Cierra al hacer click afuera (con un pequeño delay para no pisar el mousedown del item).
-  input.addEventListener('blur', () => setTimeout(() => { box.style.display = 'none'; }, 120));
+  // Cierra al hacer click afuera (con un pequeño delay para no pisar el mousedown del item) —
+  // si se tipeó el nombre completo sin usar el desplegable, igual intenta precargar el CUIT.
+  input.addEventListener('blur', () => setTimeout(() => {
+    box.style.display = 'none';
+    precargarCuitDesdeProveedor(input.value.trim());
+  }, 120));
 }
 
 function filaDetalleNota(n) {
@@ -202,6 +228,7 @@ function filaDetalleNota(n) {
       <div style="display:flex;justify-content:space-between;border-top:1px solid var(--border);padding-top:4px"><span>Total${n.mas_iva ? ' (+ IVA)' : ''}</span><strong>${fmtPesos(total, n.moneda)}</strong></div>
     </div>
     <div style="display:flex;flex-direction:column;gap:4px;font-size:13px">
+      ${campo('CUIT', n.cuit)}
       ${campo('Entrega parcial', n.entrega_parcial)}
       ${campo('Fecha de entrega', n.fecha_entrega ? fmt(n.fecha_entrega) : '')}
       ${campo('Condiciones de pago', n.condiciones_pago)}
@@ -411,6 +438,7 @@ async function guardarNota(e) {
     proveedor_nombre,
     fecha: document.getElementById('np_fecha').value || today(),
     ot: document.getElementById('np_ot').value.trim() || null,
+    cuit: document.getElementById('np_cuit').value.trim() || null,
     cotizacion_ref: document.getElementById('np_cotizacion_ref').value.trim() || null,
     items: leerItemsDelForm(),
     moneda: document.getElementById('np_moneda').value || 'ARS',
@@ -695,6 +723,12 @@ async function generarPdfNP(n, fotoDataUrl) {
     doc.setFont('helvetica', 'normal');
     doc.text(String(n.ot), 152, y);
   }
+  if (n.cuit) {
+    y += 5;
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(100);
+    doc.text(`CUIT: ${n.cuit}`, marginX + 14, y);
+    doc.setFontSize(11); doc.setTextColor(0);
+  }
   y += 9;
 
   // Datos operativos, agrupados debajo de "Sres." — pedido explícito del
@@ -829,6 +863,12 @@ export async function render(secId) {
     return;
   }
   renderLista();
+
+  // Recién creada desde Ingeniería Tercerizada (ver utils.js,
+  // irANotaPedidoGenerada()) — descarga el PDF sola, sin que el usuario
+  // tenga que buscarla en la lista y tocar "📄 PDF" a mano.
+  const pendiente = consumirDeepLinkPendiente('np-lista');
+  if (pendiente?.notaId) descargarPdf(pendiente.notaId);
 }
 
 export function init() {
