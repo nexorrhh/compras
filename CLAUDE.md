@@ -1977,12 +1977,22 @@ sin ocultar") — solo se distingue con el badge 🔀 y su nota.
 2026-10-30: "cotizo la chapa pero resulta que ya me la cotizaron un montón de veces... podemos agregar un
 botón que me permita eso? o que yo pueda tocar un artículo y me traiga todos los que la cotizaron y a
 cuánto?"): hasta acá había que entrar a "📈 Historial de precios" y buscar el código a mano. Un botón
-**"📈"** (`irAHistorialArticulo()` en `js/modules/cotizaciones.js`) junto al código de cada artículo —
-en la comparativa de una solicitud, en el modal `mCOTPROV` (carga enfocada por proveedor) y en
-"🌐 Pendientes (todas)" — navega directo a esta sub-vista (simulando el click del ítem de nav) con ese
-artículo ya cargado, reusando `seleccionarArticuloHistorial()` tal cual, sin lógica nueva. En la
-comparativa de una solicitud, volver después a "Solicitudes" retoma la ficha donde había quedado
-(`COT_ACTUAL` no se pierde al navegar a otra sub-vista, ver `render()`).
+**"📈"** junto al código de cada artículo — en la comparativa de una solicitud, en el modal `mCOTPROV`
+(carga enfocada por proveedor) y en "🌐 Pendientes (todas)".
+
+**Se abre en un modal aparte, sin navegar** (corregido 2026-12-07, caso real del usuario cargando
+precios de VAZQUEZ HNOS: "quisiera que cuando toque en el circulo rojo para ver el precio historico me
+abra una ventana emergente y no me saque de la cotización"). La primera versión (`irAHistorialArticulo()`)
+navegaba a la sub-vista de página completa (simulando el click del nav), lo que sacaba al usuario de la
+comparativa que estaba armando — para retomarla había que volver a "Solicitudes" (`COT_ACTUAL` no se
+perdía, pero igual era un viaje de ida y vuelta). Ahora `abrirHistorialModal()` abre el modal
+`mHISTORIALART` (mismo contenido — KPIs, gráfico, tabla — reusando `renderHistorialPrecios()` con un
+parámetro de prefijo de ids: `'coth'` para la sub-vista de página completa, `'mhist'` para este modal) y
+se apila sobre lo que ya esté abierto (la comparativa o el modal `mCOTPROV`) sin cerrar nada —
+el stack de modales de `js/modal-motion.js` ya soporta modales superpuestos (Esc cierra el de más
+arriba). El botón desde "📈 Buscar proveedor" en Órdenes de Compra (ver 5.6) es un caso distinto y
+sigue navegando de verdad a esta sub-vista — tiene sentido ahí porque el usuario viene de OTRO módulo,
+no está "en medio de" nada acá.
 
 ### 9.7 Aviso de variación vs. historial al cargar un precio (en la comparativa)
 

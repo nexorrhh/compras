@@ -44,7 +44,8 @@ let HISTORIAL_COMPARAR = new Map(); // cod_articulo -> [{fecha, proveedor_id, pr
 // ------------------------------------------------------------
 let HIST_COD = null;
 let HIST_FILAS = [];
-let HIST_CHART = null;
+let HIST_MODAL_COD = null; // mismo tipo de guarda que HIST_COD, pero para el modal rápido (ver abrirHistorialModal())
+const HIST_CHARTS = {}; // prefijo ('coth' página completa, 'mhist' modal rápido) -> instancia Chart.js activa, para poder destruir antes de recrear
 
 // ------------------------------------------------------------
 // Vista "Pendientes (todas las solicitudes)" — junta lo que todavía no
@@ -2604,7 +2605,7 @@ function initDelegacionDetalle() {
     if (devolucionBtn) { generarDevolucionProveedor(devolucionBtn.dataset.prov); return; }
 
     const historialBtn = e.target.closest('.cot-ver-historial');
-    if (historialBtn) { irAHistorialArticulo(historialBtn.dataset.cod, historialBtn.dataset.desc); return; }
+    if (historialBtn) { abrirHistorialModal(historialBtn.dataset.cod, historialBtn.dataset.desc); return; }
 
     const confirmarBtn = e.target.closest('.cot-confirmar-compra');
     if (confirmarBtn) { confirmarCompraProveedor(confirmarBtn.dataset.prov); return; }
@@ -2699,7 +2700,7 @@ function initModalProveedor() {
   });
   document.getElementById('cotprov_items')?.addEventListener('click', e => {
     const historialBtn = e.target.closest('.cot-ver-historial');
-    if (historialBtn) { cm('mCOTPROV'); irAHistorialArticulo(historialBtn.dataset.cod, historialBtn.dataset.desc); return; }
+    if (historialBtn) { abrirHistorialModal(historialBtn.dataset.cod, historialBtn.dataset.desc); return; }
     const altBtn = e.target.closest('.cotprov-toggle-alternativo');
     if (altBtn && PROV_MODAL_ID) toggleAlternativoPrecio(altBtn.dataset.item, PROV_MODAL_ID);
   });
@@ -3221,7 +3222,7 @@ function initDelegacionPendientes() {
 
   cont.addEventListener('click', e => {
     const historialBtn = e.target.closest('.cot-ver-historial');
-    if (historialBtn) { irAHistorialArticulo(historialBtn.dataset.cod, historialBtn.dataset.desc); return; }
+    if (historialBtn) { abrirHistorialModal(historialBtn.dataset.cod, historialBtn.dataset.desc); return; }
 
     const row = e.target.closest('.oc-row');
     if (row && row.closest('#cotp-tabla-wrap')) {
@@ -3635,16 +3636,26 @@ async function buscarHistorialPrecios(codArticulo) {
 // yo pueda tocar un artículo y me traiga todos los que la cotizaron y a
 // cuánto" — ya existía la vista Historial de precios, ver 9.6, pero
 // había que buscar el artículo a mano; esto salta directo desde donde
-// ya se está mirando/cargando ese artículo). Navega a la sub-vista
-// "📈 Historial de precios" (simulando el click del nav, mismo criterio
-// que las demás navegaciones cruzadas entre módulos del tablero) y
-// precarga la búsqueda con el mismo código — reusa `seleccionarArticuloHistorial()`
-// tal cual, sin lógica nueva.
-function irAHistorialArticulo(cod, descripcion) {
-  document.querySelector('.nav-item[data-sec="cot-historial"]')?.click();
-  const input = document.getElementById('coth_buscar');
-  if (input) input.value = `${cod} — ${descripcion || ''}`;
-  seleccionarArticuloHistorial(cod, descripcion);
+// ya se está mirando/cargando ese artículo). Al principio navegaba a la
+// sub-vista "📈 Historial de precios" completa — corregido 2026-12-07,
+// pedido explícito del usuario viendo que eso lo sacaba de la
+// cotización que estaba armando ("que me abra una ventana emergente y
+// no me saque de la cotización"). Ahora abre el mismo contenido (KPIs +
+// gráfico + tabla, reusando renderHistorialPrecios()) en el modal
+// mHISTORIALART (prefijo de ids 'mhist'), apilado sobre lo que ya esté
+// abierto (la comparativa o el modal mCOTPROV) — el stack de modales de
+// `modal-motion.js` ya soporta modales superpuestos, no hace falta
+// cerrar nada antes de abrir este.
+async function abrirHistorialModal(cod, descripcion) {
+  HIST_MODAL_COD = cod;
+  const titulo = document.getElementById('mhist_titulo');
+  if (titulo) titulo.textContent = `${cod} — ${descripcion || 'sin descripción'}`;
+  const tb = document.getElementById('t-mhist-historial');
+  if (tb) tb.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:18px;color:var(--muted)">Cargando…</td></tr>';
+  om('mHISTORIALART');
+  const filas = await buscarHistorialPrecios(cod);
+  if (HIST_MODAL_COD !== cod) return; // se abrió otro artículo mientras esto cargaba
+  renderHistorialPrecios(filas, 'mhist');
 }
 
 async function seleccionarArticuloHistorial(cod, descripcion) {
@@ -3661,25 +3672,28 @@ async function seleccionarArticuloHistorial(cod, descripcion) {
 
   HIST_FILAS = await buscarHistorialPrecios(cod);
   if (HIST_COD !== cod) return; // el usuario ya buscó otro artículo mientras esto cargaba
-  renderHistorialPrecios();
+  renderHistorialPrecios(HIST_FILAS, 'coth');
   animateContent(document.getElementById('coth_resultado'), { distance: 4, duration: 180 });
 }
 
-function renderHistorialPrecios() {
-  const filas = HIST_FILAS;
+// `prefix` distingue dónde pintar: 'coth' = la sub-vista de página
+// completa, 'mhist' = el modal rápido que se abre desde el botón "📈"
+// sin salir de la cotización (ver abrirHistorialModal()) — mismos ids
+// de siempre con ese prefijo (coth_k_cant/mhist_k_cant, etc.).
+function renderHistorialPrecios(filas, prefix) {
   const conUSD = filas.filter(f => f.precioUSD != null);
 
-  const kCant = document.getElementById('coth_k_cant');
+  const kCant = document.getElementById(`${prefix}_k_cant`);
   if (kCant) kCant.textContent = String(filas.length);
 
   const ultimo = conUSD[conUSD.length - 1];
-  const kUlt = document.getElementById('coth_k_ultimo');
+  const kUlt = document.getElementById(`${prefix}_k_ultimo`);
   if (kUlt) kUlt.textContent = ultimo ? `U$S ${numFmt(ultimo.precioUSD, 3)}` : '–';
-  const kUltSub = document.getElementById('coth_k_ultimo_sub');
+  const kUltSub = document.getElementById(`${prefix}_k_ultimo_sub`);
   if (kUltSub) kUltSub.textContent = ultimo ? `${fmt(ultimo.fecha)} · ${ultimo.proveedor_nombre}` : '';
 
   const previo = conUSD[conUSD.length - 2];
-  const kVar = document.getElementById('coth_k_variacion');
+  const kVar = document.getElementById(`${prefix}_k_variacion`);
   if (kVar) {
     if (ultimo && previo && previo.precioUSD > 0) {
       const pct = ((ultimo.precioUSD - previo.precioUSD) / previo.precioUSD) * 100;
@@ -3691,7 +3705,7 @@ function renderHistorialPrecios() {
     }
   }
 
-  const kMinMax = document.getElementById('coth_k_minmax');
+  const kMinMax = document.getElementById(`${prefix}_k_minmax`);
   if (kMinMax) {
     if (conUSD.length) {
       const vals = conUSD.map(f => f.precioUSD);
@@ -3699,20 +3713,20 @@ function renderHistorialPrecios() {
     } else kMinMax.textContent = '–';
   }
 
-  const kSinTc = document.getElementById('coth_k_sintc');
+  const kSinTc = document.getElementById(`${prefix}_k_sintc`);
   if (kSinTc) kSinTc.textContent = String(filas.filter(f => f.moneda !== 'USD' && f.precioUSD == null).length);
 
-  renderChartHistorial(conUSD);
-  renderTablaHistorial(filas);
+  renderChartHistorial(conUSD, prefix);
+  renderTablaHistorial(filas, prefix);
 }
 
 const PALETA_HISTORIAL = ['#22c55e', '#6366f1', '#3b82f6', '#f59e0b', '#ef4444', '#a855f7', '#14b8a6', '#64748b', '#ec4899', '#84cc16'];
 
-function renderChartHistorial(conUSD) {
-  const canvas = document.getElementById('coth_chart');
-  const empty = document.getElementById('coth_chart_empty');
+function renderChartHistorial(conUSD, prefix) {
+  const canvas = document.getElementById(`${prefix}_chart`);
+  const empty = document.getElementById(`${prefix}_chart_empty`);
   if (!canvas) return;
-  if (HIST_CHART) { HIST_CHART.destroy(); HIST_CHART = null; }
+  if (HIST_CHARTS[prefix]) { HIST_CHARTS[prefix].destroy(); HIST_CHARTS[prefix] = null; }
   if (!conUSD.length || typeof Chart === 'undefined') {
     canvas.style.display = 'none';
     if (empty) empty.style.display = '';
@@ -3739,7 +3753,7 @@ function renderChartHistorial(conUSD) {
     };
   });
 
-  HIST_CHART = new Chart(canvas.getContext('2d'), {
+  HIST_CHARTS[prefix] = new Chart(canvas.getContext('2d'), {
     type: 'line',
     data: { labels: fechas.map(fmt), datasets },
     options: {
@@ -3753,8 +3767,8 @@ function renderChartHistorial(conUSD) {
   });
 }
 
-function renderTablaHistorial(filas) {
-  const tb = document.getElementById('t-coth-historial');
+function renderTablaHistorial(filas, prefix) {
+  const tb = document.getElementById(`t-${prefix}-historial`);
   if (!tb) return;
   if (!filas.length) { tb.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:18px;color:var(--muted)">Sin cotizaciones registradas para este artículo</td></tr>'; return; }
   const ordenadas = filas.slice().sort((a, b) => b.fecha.localeCompare(a.fecha)); // más reciente primero

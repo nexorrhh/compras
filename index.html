@@ -1614,6 +1614,36 @@
   <div class="brow"><button type="button" class="btn p" onclick="cm('mCOTESTIMAR')">Cerrar</button></div>
 </div></div>
 
+<!-- ============ MODAL — HISTORIAL DE PRECIOS RÁPIDO (sin salir de la cotización) ============ -->
+<div class="modal-ov" id="mHISTORIALART">
+<div class="modal" style="width:760px;max-width:95vw">
+  <button type="button" class="mcls" aria-label="Cerrar ventana" onclick="cm('mHISTORIALART')">×</button>
+  <div class="mtitle" id="mhist_titulo">📈 Historial de precios</div>
+  <div class="kpi-grid">
+    <div class="kpi"><div class="kpi-val text-accent" id="mhist_k_cant">–</div><div class="kpi-lbl">Veces cotizado</div></div>
+    <div class="kpi"><div class="kpi-val" id="mhist_k_ultimo">–</div><div class="kpi-lbl">Última cotización</div><div class="psub" style="margin:4px 0 0;font-size:11px" id="mhist_k_ultimo_sub"></div></div>
+    <div class="kpi"><div class="kpi-val" id="mhist_k_variacion">–</div><div class="kpi-lbl">Variación vs. anterior</div></div>
+    <div class="kpi"><div class="kpi-val" id="mhist_k_minmax">–</div><div class="kpi-lbl">Mín. – máx. (USD)</div></div>
+    <div class="kpi"><div class="kpi-val text-yellow" id="mhist_k_sintc">–</div><div class="kpi-lbl">Sin T.C. de su fecha</div></div>
+  </div>
+  <div class="charts-grid">
+    <div class="chart-card">
+      <h3>Evolución del precio (USD) por proveedor</h3>
+      <div class="chart-wrap">
+        <canvas id="mhist_chart"></canvas>
+        <div class="chart-empty" id="mhist_chart_empty" style="display:none">Sin precios convertibles a USD para graficar</div>
+      </div>
+    </div>
+  </div>
+  <div class="tw" style="max-height:40vh;overflow-y:auto">
+    <table>
+      <thead><tr><th>Fecha</th><th>Solicitud</th><th>Proveedor</th><th style="text-align:right">Precio</th><th style="text-align:right">≈ USD</th><th>Estado</th></tr></thead>
+      <tbody id="t-mhist-historial"></tbody>
+    </table>
+  </div>
+  <div class="brow"><button type="button" class="btn p" onclick="cm('mHISTORIALART')">Cerrar</button></div>
+</div></div>
+
 <!-- ============ CONSOLIDADO — DASHBOARD ============ -->
 <div class="sec" id="s-consol-dash">
   <div class="ptitle">Consolidado — Dashboard</div>
