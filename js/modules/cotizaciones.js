@@ -24,6 +24,7 @@ let PROVEEDORES_GRUPOS = []; // agenda manual proveedor↔grupo (para invitar un
 let ARTICULOS_GRUPO_MAP = new Map(); // cod_articulo -> grupo_id (compras_articulos_grupo, misma clasificación que Proveedores)
 let ARTICULOS_LARGO_BARRA = new Map(); // cod_articulo -> largo_barra (compras_articulos_largo_barra, ver ajustarABarraEntera())
 let CATALOGO_ARTICULOS = null; // cod_articulo -> {cod_articulo, descripcion, unidad} — lazy, ver cargarCatalogoArticulos()
+let CODIGOS_CON_PRECIO = null; // cod_articulo -> descripcion — lazy, solo artículos con al menos un precio cargado (ver cargarCodigosConPrecio())
 let ITEM_EDITANDO_ID = null; // id del ítem manual que se está editando en mCOTITEM — null = modal en modo "agregar"
 let ALT_PENDIENTE = null; // {itemId, proveedorId} del precio que se está por marcar alternativo en mALTERNATIVO
 
@@ -3279,7 +3280,7 @@ export async function render(secId) {
     return;
   }
   if (secId === 'cot-historial') {
-    await cargarCatalogoArticulos(); // habilita el autocomplete del buscador
+    await cargarCodigosConPrecio(); // habilita el autocomplete del buscador, ya filtrado a los que tienen precio cargado
     const pendiente = consumirDeepLinkPendiente('cot-historial'); // deep-link desde otro módulo (ej. Órdenes de Compra), ver js/utils.js
     if (pendiente) {
       const input = document.getElementById('coth_buscar');
@@ -3548,6 +3549,42 @@ async function borrarItemManual(itemId) {
 // se usa tal cual. Sin tipo de cambio para esa fecha, el precio queda
 // "sin T.C." en vez de inventar una conversión.
 // ------------------------------------------------------------
+// Pedido explícito del usuario (2026-12-07), viendo que el buscador
+// sugería cualquier artículo del catálogo general (Stock/Materiales OT,
+// ver cargarCatalogoArticulos()) sin importar si alguna vez se había
+// cotizado: "pongo un perfil, me trae todos los perfiles, pero no todos
+// los cotiza de una vez... quisiera que solamente me filtre y me traiga
+// los que tienen precio". Este set es aparte del catálogo general —
+// se arma directo desde compras_cotizaciones_items +
+// compras_cotizaciones_precios (solo códigos con al menos una fila de
+// precio cargada, de cualquier proveedor/solicitud), sin depender de
+// Stock/Materiales OT. El catálogo general sigue usándose tal cual en
+// "+ Agregar ítem para cotizar" (cargarCatalogoArticulos()), donde sí
+// tiene sentido sugerir cualquier artículo conocido, se haya cotizado
+// o no.
+async function cargarCodigosConPrecio() {
+  if (CODIGOS_CON_PRECIO) return CODIGOS_CON_PRECIO;
+  const { data: items, error: e1 } = await fetchAll(() =>
+    SB.from('compras_cotizaciones_items').select('id,cod_articulo,descripcion')
+  );
+  const map = new Map();
+  if (e1 || !items?.length) { CODIGOS_CON_PRECIO = map; return map; }
+  const itemMap = new Map(items.map(i => [i.id, i]));
+  const itemIds = items.map(i => i.id);
+  for (let i = 0; i < itemIds.length; i += 300) {
+    const { data: precios, error: e2 } = await fetchAll(() =>
+      SB.from('compras_cotizaciones_precios').select('item_id').in('item_id', itemIds.slice(i, i + 300))
+    );
+    if (e2) continue;
+    for (const p of (precios || [])) {
+      const it = itemMap.get(p.item_id);
+      if (it?.cod_articulo && !map.has(it.cod_articulo)) map.set(it.cod_articulo, it.descripcion || '');
+    }
+  }
+  CODIGOS_CON_PRECIO = map;
+  return map;
+}
+
 async function buscarHistorialPrecios(codArticulo) {
   const { data: items, error: e1 } = await fetchAll(() =>
     SB.from('compras_cotizaciones_items')
@@ -3743,10 +3780,11 @@ function renderTablaHistorial(filas) {
 function filtrarSugerenciasHistorial() {
   const input = document.getElementById('coth_buscar');
   const box = document.getElementById('coth_sug');
-  if (!input || !box || !CATALOGO_ARTICULOS) return;
+  if (!input || !box || !CODIGOS_CON_PRECIO) return;
   const q = norm(input.value.trim());
   if (!q) { box.style.display = 'none'; box.innerHTML = ''; return; }
-  const coincidencias = [...CATALOGO_ARTICULOS.values()]
+  const coincidencias = [...CODIGOS_CON_PRECIO.entries()]
+    .map(([cod_articulo, descripcion]) => ({ cod_articulo, descripcion }))
     .filter(a => norm(a.descripcion).includes(q) || norm(a.cod_articulo).includes(q))
     .slice(0, 20);
   if (!coincidencias.length) { box.style.display = 'none'; box.innerHTML = ''; return; }

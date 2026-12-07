@@ -1930,8 +1930,16 @@ Cotizaciones. Sin tablas propias — mismo criterio que OT/Materiales OT/Consoli
 
 ### Cómo se usa
 
-Un buscador (`coth_buscar`, mismo `.ac-box`/`.ac-item` y mismo catálogo que ya arma
-`cargarCatalogoArticulos()` para "+ Agregar ítem para cotizar", ver 9.2) por código o descripción. Al
+Un buscador (`coth_buscar`, mismo `.ac-box`/`.ac-item` que "+ Agregar ítem para cotizar", ver 9.2) por
+código o descripción. **Sugiere solo artículos que ya tienen al menos un precio cargado** — corregido
+2026-12-07, caso real del usuario: el buscador usaba el mismo catálogo general que "+ Agregar ítem"
+(`cargarCatalogoArticulos()`, todo lo que aparece en Stock/Materiales OT, miles de artículos) y al
+tipear por ejemplo "Perfil" sugería todos los perfiles del catálogo, la mayoría sin ninguna cotización
+cargada todavía ("no todos los perfiles los cotiza de una vez... quisiera que solamente me filtre y me
+traiga los que tienen precio"). `cargarCodigosConPrecio()` arma un set aparte, directo desde
+`compras_cotizaciones_items` + `compras_cotizaciones_precios` (solo códigos con al menos una fila de
+precio, de cualquier proveedor/solicitud) — el catálogo general sigue siendo el que usa "+ Agregar ítem
+para cotizar", donde sí tiene sentido sugerir cualquier artículo conocido se haya cotizado o no. Al
 elegir un artículo, `buscarHistorialPrecios()` trae **todas** las filas de
 `compras_cotizaciones_precios` para ese `cod_articulo` (de cualquier proveedor invitado, haya ganado o
 no, esté o no confirmada la compra — pedido explícito del usuario, "todas las cargadas") y arma:
