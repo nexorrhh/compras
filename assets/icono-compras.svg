@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Ícono de la pestaña: Compras (carrito) sobre el azul corporativo. -->
+  <rect width="512" height="512" rx="112" fill="#167bc1"/>
+  <g fill="none" stroke="#ffffff" stroke-width="36" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M84 120h54l46 200h200l40-150H158"/>
+  </g>
+  <circle cx="206" cy="394" r="34" fill="#ffffff"/>
+  <circle cx="362" cy="394" r="34" fill="#ffffff"/>
+</svg>
