@@ -1584,6 +1584,43 @@ function generarDevolucionProveedor(proveedorId) {
   doc.save(`comparativa_${(inv.nombre || 'proveedor').replace(/[^a-z0-9]+/gi, '_')}.pdf`);
 }
 
+// Exportar a Excel los ítems de ESTE bloque que el proveedor del modal
+// "Cargar precios" todavía no cotizó — pedido explícito del usuario,
+// 2026-12-15, viendo el modal de carga enfocada con varias filas sin
+// precio: quiere poder pasarle al proveedor la lista de lo que le falta
+// cotizar sin armarla a mano comparando contra la pantalla. Mismo
+// alcance que el modal (itemsVisibles(), respeta bloque/filtros activos
+// de la comparativa), no todo lo que esa solicitud tiene en total.
+function exportarPendientesProveedor(proveedorId) {
+  const inv = invitadosVisibles().find(i => i.proveedor_id === proveedorId);
+  if (!inv) return;
+  const pendientes = itemsVisibles().filter(it => {
+    const p = PRECIOS.find(pr => pr.item_id === it.id && pr.proveedor_id === proveedorId);
+    return !p || p.precio_unitario == null;
+  });
+  if (!pendientes.length) { toast('Este proveedor ya tiene precio cargado en todos los ítems de este bloque', 'er'); return; }
+
+  const encabezado = ['N° Sol.', 'Código', 'OT', 'Descripción', 'Detalle', 'Cantidad', 'Unidad'];
+  const filas = pendientes.map(it => [
+    formatOTExport(it.nro_solicitud),
+    it.cod_articulo,
+    formatOTExport(it.n_ot),
+    it.descripcion || '',
+    it.desc_adicional || '',
+    it.cant_umc,
+    it.umc || '',
+  ]);
+  const ws = XLSX.utils.aoa_to_sheet([encabezado, ...filas]);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Sin cotizar');
+
+  const bloque = bloqueActual();
+  const partes = [inv.nombre, COT_ACTUAL?.nombre || 'cotizacion', bloque || null, new Date().toISOString().slice(0, 10)]
+    .filter(Boolean)
+    .map(s => s.replace(/[^a-zA-Z0-9]+/g, '-'));
+  XLSX.writeFile(wb, `Sin-cotizar_${partes.join('_')}.xlsx`);
+}
+
 // Mientras ganador_manual esté en false, el ganador sugerido sigue
 // al más barato a medida que se cargan precios. En cuanto el
 // usuario elige uno a mano (setGanador), esa fila se "traba" y deja
@@ -2715,6 +2752,9 @@ function initModalProveedor() {
   });
   document.getElementById('cotprov_devolucion')?.addEventListener('click', () => {
     if (PROV_MODAL_ID) generarDevolucionProveedor(PROV_MODAL_ID);
+  });
+  document.getElementById('cotprov_exportar_pendientes')?.addEventListener('click', () => {
+    if (PROV_MODAL_ID) exportarPendientesProveedor(PROV_MODAL_ID);
   });
 }
 

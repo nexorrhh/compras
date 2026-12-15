@@ -1343,6 +1343,16 @@ OT del modal "+ Agregar ítem para cotizar" (ver más abajo).
    "(sin T.C.)" en vez de inventar una conversión (mismo criterio de "no inventar" de siempre) — al
    generar el PDF sin ese campo cargado, un `toast` de error avisa antes de igual generarlo. Una nota al
    pie aclara con qué tipo de cambio se convirtió todo.
+   **"📥 Sin cotizar" — exportar lo que ESE proveedor todavía no cotizó** (pedido explícito del usuario,
+   2026-12-15, mirando el modal `mCOTPROV` de ACEROS COCO S.A. con varias filas sin precio): un botón al
+   pie del modal (`exportarPendientesProveedor()`) baja a Excel los ítems de ese **bloque** (mismo alcance
+   que el propio modal — `itemsVisibles()`, respeta bloque/filtros de la comparativa, a diferencia de
+   "📄 Devolución" que mira toda la cotización de ese proveedor sin importar el bloque activo) que **no**
+   tienen un precio cargado para el proveedor del modal — mismas columnas que "Exportar para cotizar"
+   (N° Sol./Código/OT/Descripción/Detalle/Cantidad/Unidad, esta última en unidad de compra, igual a como
+   ya se ve en la tabla del modal) pero sin las dos columnas de equivalencia (acá no hace falta mostrar
+   también la cantidad pedida en la unidad de Ingeniería, es solo para pasarle al proveedor qué le falta
+   cotizar). Si ya tiene precio en todos los ítems visibles, avisa en vez de bajar un Excel vacío.
 7. **Comparar y elegir**: la celda más barata de cada fila se resalta en verde, y una columna "Ganador"
    sugiere automáticamente al proveedor más barato apenas hay precios cargados. Arriba de la tabla hay un
    campo opcional **"Tipo de cambio"** (`tipoCambioActual()`) — puramente de referencia, no se guarda en
