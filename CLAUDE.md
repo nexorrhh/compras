@@ -547,6 +547,12 @@ está en KGS y la OC en otra unidad con factor conocido, se pasa el precio de la
 comparar. Sin esa conversión posible (unidades distintas sin factor aprendido), no se compara a ciegas —
 mismo criterio de "mejor no decir nada" que el resto del feature.
 
+### 5.7 Evaluación de Proveedores (ver sección 16)
+
+Cada fila de la tabla (en Abiertas/Completadas/Todas) suma un botón **"⚠️ Evaluar esta OC"** para marcar
+un problema real (Rechazado / Aprobado con desvío) de cara a PG-7.03 — detalle completo, incluido el
+criterio de "solo se marca lo que salió mal", en la sección 16.
+
 ---
 
 ## 6. Módulo: Stock `[DETALLADO]`
@@ -680,6 +686,8 @@ este tablero es **público** en GitHub — por eso, igual que los de Órdenes de
   cargado manualmente tiene prioridad.
 - **Pendientes** (`prov-pendientes`): cola de mantenimiento separada del uso diario: detectados sin ficha,
   proveedores sin contacto, proveedores sin grupo y contador de grupos vacíos.
+- **Evaluación** (`prov-evaluacion`): clasificación APTO A / APTO B / NO APTO según PG-7.03 (ISO 9001) —
+  detalle completo en la sección 16.
 - **Cotizaciones:** en cada bloque se elige un grupo y `Invitar preferidos` agrega primero solamente sus
   proveedores Preferidos. Si no responden o hace falta ampliar competencia, `Sumar proveedores...` abre
   los restantes Activos/Alternativos (y cualquier Preferido todavía no invitado) para seleccionarlos.
@@ -1015,6 +1023,19 @@ está vacío, no se imprime ninguna línea.
 Enter en cualquier input (ej. tipeando el proveedor) dispara el envío implícito del navegador. Se agregó
 después de que una NP se creara así por accidente (NP-8125, borrada a mano).
 
+**"✏️ Editar" — corregir cualquier campo de una NP ya creada** (pedido explícito del usuario, 2026-12-18:
+caso real, una NP de TDL S.A. quedó sin O.T. cargado y no había forma de agregarlo después). Hasta acá
+solo existía `editarNotaAclaratoria()` (un campo puntual, ver más abajo). El botón nuevo
+(`editarNota()`/`NP_EDITANDO_ID` en `js/modules/notas-pedido.js`) reabre el mismo modal de alta
+(`mNOTAPEDIDO`) precargado con **todos** los campos de la NP elegida (proveedor, fecha, O.T., CUIT,
+ítems, moneda, bonificación, entrega parcial, condiciones de pago — incluida la variante "Otra
+(especificar)…" si corresponde —, lugar de entrega, adjuntos, nota aclaratoria) — `guardarNota()` hace un
+`update()` en vez de `insert()` mientras `NP_EDITANDO_ID` esté seteado, y vuelve a descargar el PDF
+corregido al guardar (mismo flujo que al crear una NP nueva). La foto adjunta **no** se puede prefijar
+(los `<input type="file">` no lo permiten por seguridad del navegador) — si no se elige una nueva, el PDF
+sale sin foto, igual que al crear. Disponible sin importar el estado (Pendiente/Vinculada/Cerrada), mismo
+criterio que "📝 Nota".
+
 **Proveedor** — el input tiene un autocomplete propio (no `<datalist>` nativo: mezclaba con el
 historial de autocompletado del navegador y no se podía estilar) que sugiere tanto los proveedores con
 ficha propia (`compras_proveedores`) como los que solo aparecen en `compras_oc_lineas` — sigue siendo
@@ -1325,13 +1346,23 @@ OT del modal "+ Agregar ítem para cotizar" (ver más abajo).
    proveedor cotizó, su precio contra el **mejor precio conseguido** (mismo criterio de
    `cheapestForItem()` que ya resalta la celda más barata en la comparativa) y la diferencia %.
    Preguntado explícitamente al usuario antes de construirlo:
-   - **Siempre se anonimiza**: el PDF nunca dice a qué otro proveedor corresponde el mejor precio, solo
-     el número — es un documento que sale de la empresa, no tiene sentido exponer la cotización de un
-     tercero. Una nota al pie del PDF lo aclara.
+   - **Se anonimiza por defecto, pero es elegible** (ajustado 2026-12-16): la primera versión anonimizaba
+     siempre, sin excepción ("es un documento que sale de la empresa, no tiene sentido exponer la
+     cotización de un tercero"). El usuario pidió después poder elegirlo — un checkbox **"Mostrar a qué
+     proveedor corresponde el mejor precio"** en el modal `mCOTDEVOLUCION` (que ahora se abre antes de
+     generar el PDF, en vez de generarlo directo al tocar "📄") decide, cada vez, si el PDF suma una
+     columna "Proveedor" con el nombre real (`PROVEEDORES.find()` sobre `mejor.proveedorId`, el mismo
+     dato que ya devolvía `cheapestForItem()`) o se queda anónimo como antes — **destildado por
+     defecto**, para no cambiar el comportamiento ya conocido sin que el usuario lo elija a propósito en
+     esa carga puntual. La nota al pie del PDF cambia de texto según la elección.
    - **Alcance: solo lo que ESE proveedor cotizó** ("el precio que cotizó él y el mejor precio que
      conseguí", palabras del usuario) — recorre `PRECIOS`/`ITEMS` directo (`itemsCotizadosPor()`), sin
      pasar por `itemsVisibles()`/`invitadosVisibles()`, así que no depende del bloque/rubro/filtros que
      se estén viendo en pantalla en ese momento: es sobre su cotización puntual, no sobre la vista actual.
+     **Excluye los marcados "No comprar"** (corregido 2026-12-16, pedido explícito del usuario viendo el
+     PDF real: la devolución le mezclaba precios de ítems que ya se decidió no comprarle a nadie porque
+     ya había stock — `itemsCotizadosPor()` ahora filtra también por `a_comprar`, mismo criterio que
+     `itemsVisibles()` en el resto del módulo aunque esta función no pase por ella).
    **Siempre en dólares** (ajustado el mismo día, pedido explícito del usuario tras ver la primera
    versión: "me lo podés dolarizar porque me complica la vida si no toma el TC del día" — la columna
    "Mejor precio conseguido" salía en la moneda nativa de quien lo cotizó, mezclando pesos y dólares en
@@ -1495,6 +1526,16 @@ cada línea al total, y recién se redondea a 2 decimales la fila de TOTAL. Al f
 proveedor se agrega esa fila **TOTAL** (en la columna Descripción) con la suma de la columna Subtotal —
 una fila por moneda si ese proveedor terminó con precios en más de una (`TOTAL (ARS)` / `TOTAL (USD)`,
 mismo criterio de no mezclar monedas que el resto del módulo, ver 9.2 punto 7).
+
+**Columnas "Metros" y "Cant. barras"** (pedido explícito del usuario, 2026-12-16: "que también salgan
+los metros que se van a comprar y la cantidad de barras... para tener todo el mayor margen de detalle"):
+se agregan después de Unidad, tanto en las hojas por proveedor como en "Sin ganador". Solo aplican a un
+ítem comprado por barra (`ums === 'MTS'` — perfiles/ángulos; no a chapas, `MT2`, que se compran por hoja,
+no por barra) — `metrosYBarrasDeItem()` en `js/modules/cotizaciones.js`. "Metros" es `cant_ums` tal
+cual (la cantidad real a comprar, ya corregida si se usó "🔧 Ajustar a barra entera", ver 9.1); "Cant.
+barras" reusa `barrasNecesarias()` (la misma cuenta que ese botón) contra el largo de barra ya cargado
+para ese artículo en `compras_articulos_largo_barra` — sin un largo cargado, queda en blanco, no se
+inventa uno que nunca se confirmó, mismo criterio de siempre.
 
 **Hoja "Consolidado"** (agregada a pedido del director financiero, 2026-09-10, que recibía este mismo
 Excel de Compras para su circuito de pagos): a él no le interesa el detalle artículo por artículo (eso
@@ -2336,7 +2377,8 @@ tablero-compras/
     ├── 033_ing_tercerizada.sql
     ├── 034_ing_terceriza_vinculo_valorhora.sql
     ├── 035_notas_pedido_cuit.sql
-    └── 036_ing_terceriza_contratista_proveedor.sql
+    ├── 036_ing_terceriza_contratista_proveedor.sql
+    └── 037_proveedores_evaluacion_oc.sql
 ```
 
 > `porteria.html` y `solicitud.html` son entry points separados (audiencias distintas: portero de
@@ -3823,6 +3865,145 @@ para el CUIT, que tampoco está disponible hasta correr 025.
   `CLAUDE.md`. Lo más simple: mantener el contenido en `CLAUDE.md` y tener una copia (o symlink) como
   `AGENTS.md`.
 
+## 16. Evaluación de Proveedores (PG-7.03, ISO 9001) `[DETALLADO]`
+
+Pedido explícito del usuario (2026-12-18), de cara a la auditoría ISO del **15 y 16 de abril de 2027**:
+"quiero que veamos qué podemos agregar al tablero que no se esté haciendo, que sea relevante para poner
+como indicador de compras, y también hacer lo que sea evaluación de proveedores y demás, que yo no lo
+estoy haciendo, pero necesito hacerlo para poder presentarlo en la ISO". No es un módulo de nav propio —
+es una funcionalidad cruzada entre **Órdenes de Compra** (sección 5, donde se marca el problema) y
+**Proveedores** (sección 7, donde se ve la clasificación), documentada acá aparte por tocar los dos.
+
+### 16.1 El gap encontrado en la carpeta `ISO/`
+
+Antes de construir nada se revisó a fondo la carpeta `ISO/` que el usuario copió para este pedido (la
+mayoría son `.doc`/`.xls` viejos, leídos con `antiword`/`xlrd` porque no son `.docx`/`.xlsx`). El
+procedimiento **PG-7.03 "Selección y Evaluación de desempeño Proveedores"** (rev. 4, fecha 03/14, nunca
+actualizado desde entonces) define una metodología formal que **nunca se operacionalizó**:
+
+- Clasifica cada proveedor en **APTO A / APTO B / NO APTO** según dos ejes:
+  - **Cumplimiento de fecha** (tolerancia +5 días hábiles): APTO A 100%-50% a tiempo, APTO B 49%-20%,
+    NO APTO <20%.
+  - **Cumplimiento de calidad** (condiciona al anterior, puede bajarlo un escalón): para APTO A, Aprobado
+    100%-70% (hasta 30% con desvío) con Rechazado ≤5%; para APTO B, Aprobado 69%-50% con Rechazado ≤15%;
+    si no se cumple, baja de nivel.
+  - Hace falta un mínimo de **3 entregas sucesivas** antes de poder clasificar a un proveedor.
+- Sus planillas (**F-43** "Registro Eval desempeño Proveedores", **F-58** "Listado de proveedores") están
+  **en blanco** — nunca se cargó un solo dato real.
+- El registro que sí tiene datos reales, **F-92 "Listado de Reclamos a Proveedores"**, solo llega hasta
+  **abril de 2022** — y, importante para el diseño de abajo, **confirmado revisando sus filas reales**:
+  nunca tiene una fila de "entrega OK", solo reclamos/rechazos (HEMPEL, SIDERSA, IVANAR, PENTAKA, etc.) —
+  es decir, el procedimiento en la práctica siempre funcionó anotando solo lo que salió mal, nunca
+  registrando cada entrega buena.
+
+### 16.2 La idea central: marcar el problema, no registrar cada entrega
+
+Primer diseño propuesto (descartado): un formulario genérico "+ Registrar entrega" para cargar cada
+recepción, buena o mala. El usuario lo corrigió de inmediato: "en el caso que yo detecto una orden de
+compra que no me dio el resultado que yo esperaba... debería levantar y decir, bueno, mira, tal orden de
+compra no vino, no se cumplió, se cerró" — y, sobre la simplificación resultante: "me gusta... si las
+cosas salen bien, nadie se acuerda... cuando salen las cosas bien, nadie dice nada... eso se lo puedo
+decir al auditor tranquilamente" (es, de hecho, el mismo criterio con el que se usó el F-92 real durante
+años, ver 16.1).
+
+Por eso el diseño final es, a propósito, mucho más liviano que "cargar cada entrega":
+
+- **El punto de entrada es Órdenes de Compra** (sección 5), no un formulario aparte — la OC ya tiene
+  proveedor/fecha/artículos cargados, no hay que volver a tipear nada. Cada fila de la tabla (en
+  Abiertas/Completadas/Todas, `renderTabla()` en `js/modules/oc.js`) suma un botón **"⚠️ Evaluar esta
+  OC"** que abre el modal `mEVALUAROC` — elegís **🔴 Rechazado** o **🟠 Aprobado con desvío** + una
+  observación libre de qué pasó. El proveedor se resuelve solo por `cod_tango` (mismo cruce que ya usa el
+  módulo para el posible origen en Cotizaciones, ver 5.6) — si el proveedor todavía no tiene ficha propia
+  en `compras_proveedores`, se le crea en el momento (mismo criterio que un proveedor "detectado" en
+  Proveedores/Cotizaciones, ver 7.2/9.2). Una vez marcada, la fila muestra el badge con el veredicto en
+  vez del botón neutro (con la observación en el tooltip), y se puede reabrir para corregirla o quitarla
+  (🗑️ Quitar evaluación).
+- **Una OC sin marcar cuenta como "salió bien" por default** — no hace falta cargar nada para las que no
+  tuvieron problema. El denominador para calcular el % de cumplimiento de cada proveedor sale solo de
+  contar sus OC con algo recibido en `compras_oc_lineas` (dato que Órdenes de Compra ya tiene) — no de
+  una lista manual de entregas buenas. Una OC marcada entra igual al denominador aunque Tango todavía no
+  la haya cerrado del todo (si hay algo para reclamar es porque algo se entregó), para que el numerador
+  nunca supere el total.
+- **Una sola evaluación vigente por OC** (`orden_compra` como clave primaria) — si aparece un problema
+  nuevo en la misma orden, se corrige la observación existente en vez de acumular filas.
+
+### 16.3 El otro eje: cumplimiento de fecha, sin inventar una fecha comprometida
+
+Tango **no exporta ninguna fecha comprometida de entrega** para una OC suelta (solo `FECHA`, la de
+emisión — ver 5.1), así que pedirle al usuario que tipee una fecha comprometida por cada OC hubiera sido
+otro formulario manual más, justo lo que se quería evitar. En cambio, el eje de fecha se resuelve **gratis**
+de donde esa pareja (comprometida vs. real) **ya existe** en el sistema:
+
+- **Notas de Pedido vinculadas a una OC** (sección 8.2): `fecha_entrega` (comprometida) contra
+  `vinculada_en` (el momento en que Compras vinculó esa NP a la OC real — una aproximación razonable de
+  "cuándo se dio por cumplida", mismo criterio de "aceptar un proxy real" que ya usa Consolidado de
+  Compras con `confirmado_en`, ver 14.1).
+- **Ingeniería Tercerizada** (sección 15.3): `fecha_entrega_comprometida` contra `fecha_entrega_real` de
+  cada estructura, para el contratista resuelto vía `contratista_proveedor_id` (sección 15.8).
+- Una OC sin ninguna de las dos (la mayoría, hoy) **no participa de este eje** — no se inventa una fecha
+  comprometida que no existe. Puede seguir participando del eje de calidad igual.
+- **Tolerancia: +5 días hábiles** (lunes a viernes) — sin modelar feriados argentinos, mismo criterio de
+  simplicidad que el resto del tablero (`diasHabilesEntre()` en `js/modules/proveedores.js`).
+
+### 16.4 Cómo se combinan los dos ejes
+
+Cada eje necesita **mínimo 3 datos** para aplicar (mismo mínimo que pide PG-7.03, "3 entregas sucesivas").
+La clasificación final es **la peor de las dos** (si solo un eje tiene datos suficientes, se usa ese
+directamente) — una simplificación a propósito de la regla original del procedimiento (que baja un
+escalón puntual si falla el gate de calidad): tomar el peor de los dos ejes logra el mismo efecto práctico
+("una falla seria en cualquiera de los dos ejes pesa") con una implementación mucho más simple y robusta.
+Sin datos suficientes en ningún eje, el proveedor queda **"Datos insuficientes"** — ni apto ni no apto, a
+propósito, para no opinar sin base real (mismo criterio de "no inventar" de siempre).
+
+### 16.5 Dónde se ve
+
+Nueva sub-vista **Proveedores → Evaluación** (`prov-evaluacion`, `js/modules/proveedores.js`,
+`calcularEvaluaciones()`/`renderEvaluacion()`): 4 KPIs (cantidad de proveedores Apto A / Apto B / No apto
+/ Datos insuficientes) + una tabla con un buscador por nombre, una fila por proveedor con su
+clasificación (badge) y el detalle de cada eje (% aprobado/rechazado y cantidad de entregas; % a tiempo y
+cantidad de pares de fecha) — ordenada con los problemas primero (No apto → Apto B → Apto A → Datos
+insuficientes), para que salten a la vista antes que lo que ya está bien. Cada fila es expandible (mismo
+patrón `.oc-row`/`.oc-detail` que el resto del tablero) y muestra el historial de reclamos de ese
+proveedor (OC, veredicto, fecha, observación) — el reemplazo directo del F-92 en blanco.
+
+### 16.6 Modelo de datos — `sql/037_proveedores_evaluacion_oc.sql`
+
+Una sola tabla nueva, `compras_proveedores_evaluaciones` (ver `sql/schema.sql` para el estado final), sin
+RLS (mismo criterio que el resto de `compras_*`): `orden_compra` como PK (una evaluación vigente por
+orden), `proveedor_id` (FK opcional a `compras_proveedores`, `on delete set null`), `proveedor_nombre`
+(copiado al crear, igual criterio que `compras_oc_lineas.proveedor_nombre`), `resultado` (`RECHAZADO` /
+`APROBADO_CON_DESVIO` — **no existe un valor "APROBADO"**, porque una OC sin fila acá ya cuenta como
+aprobada por default), `observacion`, `creado_por` (atribución, mismo criterio que el resto del login por
+PIN) y `creado_en`.
+
+### 16.7 Alcance de esta primera versión
+
+- **Cubre materiales (OC) y servicios/contratistas** (pedido explícito del usuario, apartándose del
+  alcance literal de PG-7.03, que solo habla de proveedores de materiales/insumos/mecanizados) — el eje
+  de calidad hoy solo aplica a materiales (se marca desde Órdenes de Compra), pero el eje de fecha ya
+  cubre también servicios vía Ingeniería Tercerizada; si un contratista de servicio nunca tuvo una OC de
+  materiales, su clasificación queda puramente por fecha (el eje de calidad simplemente no tiene datos).
+- **Sin migrar el historial 2014-2022 del F-92 real** — decidido explícitamente con el usuario: esos
+  reclamos viejos no tienen fecha comprometida de entrega para la mayoría, así que no se puede reconstruir
+  bien cuántas entregas buenas hubo en el medio; migrarlos igual hubiera arrancado el cálculo sesgado para
+  abajo. Quedan como referencia histórica en la carpeta `ISO/`, fuera del cálculo automático — el tablero
+  arranca a contar desde cero a partir de esta fecha.
+- **Sin evaluación de calidad por línea/artículo** — el veredicto es por OC completa, no por artículo
+  puntual dentro de ella (más simple, y coincide con cómo el usuario describe el caso de uso: "tal orden
+  de compra no vino, no se cumplió").
+- **Sin envío de alertas ni circuito de aprobación** ("no comercializar con proveedores no aptos", que
+  menciona PG-7.03) — por ahora es solo el indicador/clasificación, la decisión de seguir comprándole o
+  no a un proveedor NO APTO sigue siendo manual.
+
+### 16.8 Ideas pendientes, no implementadas todavía
+
+- Priorizar/filtrar a los proveedores NO APTO en algún lugar donde se decide a quién comprarle (ej.
+  Proveedores → Agenda, Cotizaciones → invitar proveedores) — hoy la clasificación es solo informativa,
+  no condiciona ningún flujo de compra.
+- Evaluar si conviene modelar feriados argentinos en la tolerancia de fecha (+5 días hábiles) — se dejó
+  afuera a propósito por simplicidad, igual criterio que el resto del tablero no modela feriados en
+  ningún otro lado.
+
 ## 17. Decisiones abiertas (TBD)
 
 Ya decidido al construir el módulo Flota (2026-08-04):
@@ -4020,6 +4201,28 @@ Ya decidido al construir el módulo Ingeniería Tercerizada (2026-12-01):
 - [x] Notas de Pedido suma un campo CUIT (texto libre, precargado solo si el proveedor elegido ya lo
   tiene en su ficha) — pedido explícito del usuario, ver sección 8.3.
 
+Ya decidido al agregar "✏️ Editar" en Notas de Pedido (2026-12-18):
+- [x] Reabre el mismo modal de alta, precargado con todos los campos de la NP existente, y hace un
+  `update()` en vez de `insert()` al guardar — en vez de un formulario de edición aparte o limitado a un
+  solo campo — caso real del usuario: a una NP de TDL S.A. le faltaba cargar el O.T. Disponible sin
+  importar el estado (Pendiente/Vinculada/Cerrada), mismo criterio que "📝 Nota" — ver sección 8.3.
+
+Ya decidido al construir Evaluación de Proveedores (PG-7.03, 2026-12-18):
+- [x] El punto de entrada es un botón por OC en Órdenes de Compra ("⚠️ Evaluar esta OC"), no un
+  formulario genérico de "registrar cada entrega" — pedido explícito del usuario tras ver la primera
+  propuesta, ver sección 16.2.
+- [x] Una OC sin marcar cuenta como "salió bien" por default — el denominador sale solo de contar OC con
+  algo recibido, no de cargar a mano cada entrega buena (mismo criterio con el que históricamente se usó
+  el F-92 real, confirmado con los datos: nunca tiene una fila de "entrega OK") — misma sección.
+- [x] El eje de cumplimiento de fecha se resuelve gratis desde Notas de Pedido vinculadas e Ingeniería
+  Tercerizada (donde ya hay fecha comprometida vs. real) — sin pedir una fecha comprometida por OC que
+  Tango no exporta — ver sección 16.3.
+- [x] Alcanza también a servicios/contratistas (no solo materiales/OC, que es el alcance literal de
+  PG-7.03) — elegido explícitamente por el usuario entre las opciones presentadas, ver sección 16.7.
+- [x] Sin migrar el historial 2014-2022 del F-92 real al cálculo automático (sin fecha comprometida
+  confiable para la mayoría, hubiera sesgado el cálculo) — queda como referencia histórica nomás, ver
+  sección 16.7.
+
 Todavía sin decidir:
 - [ ] Materiales OT: sumar un importador en el tablero para el PDF de presupuesto — se confirmó
   (2026-11-05, ver 13.13) que el archivo `3` de cada carpeta `OT/<número>/` tiene un formato Tango
@@ -4159,9 +4362,14 @@ Todavía sin decidir:
     agrega `contratista_proveedor_id` a `compras_ing_terceriza_pedidos` (ver sección 15.9)
     (**todavía falta correr en la base real** — hasta que se corra, guardar/editar un pedido va a fallar
     porque la columna no existe).
-36. Probar el circuito completo: pedir vehículo (solicitud.html) → aprobar y asignar (index.html) →
+36. Correr [`sql/037_proveedores_evaluacion_oc.sql`](sql/037_proveedores_evaluacion_oc.sql) — crea
+    `compras_proveedores_evaluaciones` para Evaluación de Proveedores (ver sección 16)
+    (**todavía falta correr en la base real** — hasta que se corra, "⚠️ Evaluar esta OC" en Órdenes de
+    Compra va a fallar porque la tabla no existe, y Proveedores → Evaluación va a mostrar todo sin
+    reclamos cargados).
+37. Probar el circuito completo: pedir vehículo (solicitud.html) → aprobar y asignar (index.html) →
    registrar salida/retorno (porteria.html) → ver el movimiento reflejado en el dashboard.
-37. Evaluar RLS (Row Level Security) en las tablas `compras_*` — hoy cualquiera con el link de
+38. Evaluar RLS (Row Level Security) en las tablas `compras_*` — hoy cualquiera con el link de
    `solicitud.html`/`porteria.html` puede leer/escribir todas las tablas, sin ningún login de por medio.
-38. Ir completando los módulos `[TBD]` de la sección 3 a medida que los necesites, usando el módulo
+39. Ir completando los módulos `[TBD]` de la sección 3 a medida que los necesites, usando el módulo
    Flota (carpeta `js/modules/`) como plantilla.

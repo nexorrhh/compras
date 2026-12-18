@@ -252,6 +252,21 @@ create table compras_proveedores_contactos (
   created_at timestamptz not null default now()
 );
 
+-- Evaluación de Proveedores (PG-7.03, ver sql/037_proveedores_evaluacion_oc.sql
+-- y CLAUDE.md sección 16) — un botón "⚠️ Evaluar esta OC" en Órdenes de
+-- Compra marca la OC solo cuando tuvo un problema real; una OC sin fila
+-- acá cuenta como "salió bien" por default. orden_compra como PK: una
+-- sola evaluación vigente por orden.
+create table compras_proveedores_evaluaciones (
+  orden_compra text primary key,
+  proveedor_id uuid references compras_proveedores(id) on delete set null,
+  proveedor_nombre text,
+  resultado text not null check (resultado in ('RECHAZADO', 'APROBADO_CON_DESVIO')),
+  observacion text,
+  creado_por text,
+  creado_en timestamptz not null default now()
+);
+
 -- ------------------------------------------------------------
 -- NOTAS DE PEDIDO — lo que se le manda al proveedor para confirmar
 -- una cotización cuando hay urgencia o se contrata un servicio (ver
@@ -535,6 +550,7 @@ create index idx_compras_proveedores_cod_tango on compras_proveedores(cod_tango)
 create unique index idx_compras_proveedores_tango_id on compras_proveedores(tango_id);
 create index idx_compras_proveedores_grupos_grupo on compras_proveedores_grupos(grupo_id);
 create index idx_compras_proveedores_contactos_proveedor on compras_proveedores_contactos(proveedor_id);
+create index idx_compras_proveedores_evaluaciones_proveedor on compras_proveedores_evaluaciones(proveedor_id);
 create index idx_compras_np_estado on compras_notas_pedido(estado);
 create index idx_compras_np_proveedor on compras_notas_pedido(proveedor_id);
 create index idx_compras_cot_items_cotizacion on compras_cotizaciones_items(cotizacion_id);

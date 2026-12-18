@@ -27,6 +27,7 @@ let CATALOGO_ARTICULOS = null; // cod_articulo -> {cod_articulo, descripcion, un
 let CODIGOS_CON_PRECIO = null; // cod_articulo -> descripcion — lazy, solo artículos con al menos un precio cargado (ver cargarCodigosConPrecio())
 let ITEM_EDITANDO_ID = null; // id del ítem manual que se está editando en mCOTITEM — null = modal en modo "agregar"
 let ALT_PENDIENTE = null; // {itemId, proveedorId} del precio que se está por marcar alternativo en mALTERNATIVO
+let DEVOLUCION_PROVEEDOR_ID = null; // proveedor_id para el que se va a generar la devolución desde mCOTDEVOLUCION
 
 let COT_ACTUAL = null;      // la solicitud abierta en la vista detalle
 let ITEMS = [];             // items de COT_ACTUAL
@@ -905,7 +906,7 @@ function emitirInformeReparto() {
       .sort((a, b) => (a.descripcion || '').localeCompare(b.descripcion || '', 'es'));
     if (!ganados.length) return;
 
-    const encabezado = ['Código', 'OT', 'Descripción', 'Detalle', 'Cantidad', 'Unidad', 'Precio unitario', 'Moneda', 'Subtotal', 'Estado'];
+    const encabezado = ['Código', 'OT', 'Descripción', 'Detalle', 'Cantidad', 'Unidad', 'Metros', 'Cant. barras', 'Precio unitario', 'Moneda', 'Subtotal', 'Estado'];
     const totalesPorMoneda = {};
     const filas = ganados.map(it => {
       const p = PRECIOS.find(pr => pr.item_id === it.id && pr.proveedor_id === inv.proveedor_id);
@@ -923,7 +924,8 @@ function emitirInformeReparto() {
       }
       const precio = precioExacto != null ? Math.round(precioExacto * 100) / 100 : null;
       const subtotal = subtotalExacto != null ? Math.round(subtotalExacto * 100) / 100 : null;
-      return [it.cod_articulo, formatOTExport(it.n_ot), it.descripcion || '', it.desc_adicional || '', it.cant_umc, it.umc || '', precio, moneda, subtotal, it.confirmado ? '✓ OC Generada' : ''];
+      const [metros, cantBarras] = metrosYBarrasDeItem(it);
+      return [it.cod_articulo, formatOTExport(it.n_ot), it.descripcion || '', it.desc_adicional || '', it.cant_umc, it.umc || '', metros, cantBarras, precio, moneda, subtotal, it.confirmado ? '✓ OC Generada' : ''];
     });
     // Una fila de total por moneda (casi siempre una sola, ver el aviso ⚠️
     // de moneda mixta en la comparativa) — en la columna Descripción para
@@ -931,7 +933,7 @@ function emitirInformeReparto() {
     // artículo.
     const monedas = Object.keys(totalesPorMoneda);
     const filasTotal = monedas.map(moneda => [
-      '', '', monedas.length > 1 ? `TOTAL (${moneda})` : 'TOTAL', '', '', '', '', moneda, Math.round(totalesPorMoneda[moneda] * 100) / 100, ''
+      '', '', monedas.length > 1 ? `TOTAL (${moneda})` : 'TOTAL', '', '', '', '', '', '', moneda, Math.round(totalesPorMoneda[moneda] * 100) / 100, ''
     ]);
     const ws = XLSX.utils.aoa_to_sheet([encabezado, ...filas, ...filasTotal]);
     XLSX.utils.book_append_sheet(wb, ws, nombreHojaUnico(inv.nombre));
@@ -941,8 +943,8 @@ function emitirInformeReparto() {
     .filter(it => !it.ganador_proveedor_id)
     .slice()
     .sort((a, b) => (a.descripcion || '').localeCompare(b.descripcion || '', 'es'));
-  const encabezadoSG = ['Código', 'OT', 'Descripción', 'Detalle', 'Cantidad', 'Unidad'];
-  const filasSG = sinGanador.map(it => [it.cod_articulo, formatOTExport(it.n_ot), it.descripcion || '', it.desc_adicional || '', it.cant_umc, it.umc || '']);
+  const encabezadoSG = ['Código', 'OT', 'Descripción', 'Detalle', 'Cantidad', 'Unidad', 'Metros', 'Cant. barras'];
+  const filasSG = sinGanador.map(it => [it.cod_articulo, formatOTExport(it.n_ot), it.descripcion || '', it.desc_adicional || '', it.cant_umc, it.umc || '', ...metrosYBarrasDeItem(it)]);
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([encabezadoSG, ...filasSG]), nombreHojaUnico('Sin ganador'));
 
   // Hoja "Consolidado" — se agrega al final y se pasa al frente
@@ -1500,7 +1502,10 @@ async function precioEsPlausible(itemId, proveedorId, precio, moneda) {
 // ------------------------------------------------------------
 function itemsCotizadosPor(proveedorId) {
   const porItem = new Map(PRECIOS.filter(p => p.proveedor_id === proveedorId && p.precio_unitario != null).map(p => [p.item_id, p]));
-  return ITEMS.filter(it => porItem.has(it.id)).map(it => ({ item: it, precio: porItem.get(it.id) }));
+  // Excluye los marcados "No comprar" (ya hay stock) — pedido explícito
+  // del usuario, 2026-12-16: la devolución al proveedor no tiene que
+  // incluir ítems que ya se decidió no comprarle a nadie.
+  return ITEMS.filter(it => it.a_comprar && porItem.has(it.id)).map(it => ({ item: it, precio: porItem.get(it.id) }));
 }
 
 // Convierte un monto a USD con el mismo "Tipo de cambio" de referencia de
@@ -1526,7 +1531,35 @@ function txtDolarizado(monto, moneda, tc) {
   return monto == null ? '–' : `${fmtMonto(monto, moneda)} (sin T.C.)`;
 }
 
-function generarDevolucionProveedor(proveedorId) {
+// Abre el modal de confirmación (en vez de generar el PDF directo) para
+// elegir si identificar o no al proveedor del mejor precio — pedido
+// explícito del usuario, 2026-12-16: al principio esto era fijo
+// ("siempre se anonimiza", ver nota en generarDevolucionProveedor), pero
+// pidió poder elegirlo cada vez en vez de una regla única.
+function abrirModalDevolucion(proveedorId) {
+  DEVOLUCION_PROVEEDOR_ID = proveedorId;
+  const chk = document.getElementById('devol_mostrar_proveedor');
+  if (chk) chk.checked = false; // default seguro: anonimizado, igual que el comportamiento original
+  om('mCOTDEVOLUCION');
+}
+
+function confirmarGenerarDevolucion(e) {
+  e.preventDefault();
+  if (!DEVOLUCION_PROVEEDOR_ID) return;
+  const mostrarProveedor = !!document.getElementById('devol_mostrar_proveedor')?.checked;
+  cm('mCOTDEVOLUCION');
+  generarDevolucionProveedor(DEVOLUCION_PROVEEDOR_ID, mostrarProveedor);
+  DEVOLUCION_PROVEEDOR_ID = null;
+}
+
+// mostrarProveedor: si es true, suma una columna con el nombre del
+// proveedor dueño del "mejor precio conseguido" — por defecto (y durante
+// mucho tiempo, fijo) este dato se anonimizaba a propósito, porque este
+// PDF sale de la empresa hacia un proveedor externo y no tenía sentido
+// exponerle la cotización de un tercero. El usuario pidió poder elegirlo
+// (2026-12-16), así que ahora es una opción que se confirma cada vez en
+// mCOTDEVOLUCION, no una regla fija — ver abrirModalDevolucion().
+function generarDevolucionProveedor(proveedorId, mostrarProveedor = false) {
   const inv = INVITADOS.find(i => i.proveedor_id === proveedorId);
   if (!inv) return;
   const filas = itemsCotizadosPor(proveedorId);
@@ -1556,30 +1589,43 @@ function generarDevolucionProveedor(proveedorId) {
       const pct = ((propioUSD - mejorUSD) / mejorUSD) * 100;
       difTxt = (pct > 0 ? '+' : '') + numFmt(pct, 1) + '%';
     }
-    return [
+    const fila = [
       item.cod_articulo,
       item.descripcion || '',
       `${numFmt(item.cant_umc)} ${item.umc || ''}`,
       txtDolarizado(precio.precio_unitario, precio.moneda, tc),
       mejor ? txtDolarizado(mejor.precio, mejor.moneda, tc) : '–',
-      difTxt,
     ];
+    if (mostrarProveedor) {
+      fila.push(mejor ? ((PROVEEDORES.find(p => p.id === mejor.proveedorId) || {}).nombre || '–') : '–');
+    }
+    fila.push(difTxt);
+    return fila;
   });
+
+  const head = ['Código', 'Descripción', 'Cantidad', 'Tu precio (U$S)', 'Mejor precio conseguido (U$S)'];
+  if (mostrarProveedor) head.push('Proveedor');
+  head.push('Diferencia');
+  const colStyles = { 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' } };
+  if (mostrarProveedor) colStyles[6] = { halign: 'right' }; else colStyles[5] = { halign: 'right' };
 
   doc.autoTable({
     startY: y,
     margin: { left: marginX, right: marginX },
-    head: [['Código', 'Descripción', 'Cantidad', 'Tu precio (U$S)', 'Mejor precio conseguido (U$S)', 'Diferencia']],
+    head: [head],
     body,
     styles: { fontSize: 9, cellPadding: 2.5 },
     headStyles: { fillColor: [30, 41, 59] },
-    columnStyles: { 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' }, 5: { halign: 'right' } },
+    columnStyles: colStyles,
   });
 
   y = doc.lastAutoTable.finalY + 10;
   doc.setFont('helvetica', 'italic'); doc.setFontSize(8); doc.setTextColor(120);
   const notaTC = tc ? ` Todos los precios se muestran en dólares, convertidos con el tipo de cambio de referencia ($${numFmt(tc, 2)}).` : '';
-  doc.text(doc.splitTextToSize(`"Mejor precio conseguido" corresponde al precio más conveniente recibido entre los proveedores invitados a cotizar, sin identificar a cuál corresponde.${notaTC}`, pageW - marginX * 2), marginX, y);
+  const notaAnonimato = mostrarProveedor
+    ? '"Mejor precio conseguido" corresponde al precio más conveniente recibido entre los proveedores invitados a cotizar.'
+    : '"Mejor precio conseguido" corresponde al precio más conveniente recibido entre los proveedores invitados a cotizar, sin identificar a cuál corresponde.';
+  doc.text(doc.splitTextToSize(`${notaAnonimato}${notaTC}`, pageW - marginX * 2), marginX, y);
 
   doc.save(`comparativa_${(inv.nombre || 'proveedor').replace(/[^a-z0-9]+/gi, '_')}.pdf`);
 }
@@ -1824,6 +1870,22 @@ function textoBarras(cantActual, largoStr) {
   const largo = Number(String(largoStr ?? '').trim().replace(',', '.'));
   const barras = barrasNecesarias(Number(cantActual) || 0, largo);
   return barras ? `= ${barras} barra${barras === 1 ? '' : 's'}` : '';
+}
+
+// Para un ítem comprado en barra (ums === 'MTS'), separa cuántos metros se
+// van a comprar y a cuántas barras enteras corresponde — mismo cálculo que
+// "🔧 Ajustar a barra entera" (barrasNecesarias()), reusado tal cual —
+// pedido explícito del usuario, 2026-12-16, para que el informe de reparto
+// tenga el mayor detalle posible al armar la OC/Nota de Pedido con el
+// proveedor. Sin un largo de barra cargado para ese artículo (ver sección
+// 9.1), "Cant. barras" queda en blanco — no se inventa un largo que nunca
+// se confirmó, mismo criterio de siempre. No aplica a chapas (ums 'MT2',
+// se compran por hoja, no por barra) ni a nada que no se pida en metros.
+function metrosYBarrasDeItem(it) {
+  if (it.ums !== 'MTS') return ['', ''];
+  const largo = ARTICULOS_LARGO_BARRA.get(it.cod_articulo);
+  const barras = largo ? barrasNecesarias(Number(it.cant_ums) || 0, Number(largo)) : null;
+  return [it.cant_ums ?? '', barras ?? ''];
 }
 
 // Redondea la Cantidad (cant_ums, mts) hacia arriba al múltiplo más
@@ -2120,7 +2182,7 @@ function renderTablaComparativa() {
         <option value="USD" ${COL_MONEDA[inv.proveedor_id] === 'USD' ? 'selected' : ''}>U$S</option>
       </select>
       <button type="button" class="bsm cot-moneda-aplicar" data-prov="${inv.proveedor_id}" title="Corregir a esta moneda los precios ya cargados en esta columna que están en la otra" style="padding:1px 5px;font-size:10px;margin-top:2px">🔁 corregir</button>
-      <button type="button" class="bsm cot-devolucion-proveedor" data-prov="${inv.proveedor_id}" title="Generar PDF con el precio de este proveedor vs. el mejor conseguido, para pasarle una devolución — no revela a qué otro proveedor corresponde" style="padding:1px 5px;font-size:10px;margin-top:2px">📄</button>
+      <button type="button" class="bsm cot-devolucion-proveedor" data-prov="${inv.proveedor_id}" title="Generar PDF con el precio de este proveedor vs. el mejor conseguido, para pasarle una devolución" style="padding:1px 5px;font-size:10px;margin-top:2px">📄</button>
     </th>`;
   }).join('');
 
@@ -2639,7 +2701,7 @@ function initDelegacionDetalle() {
     }
 
     const devolucionBtn = e.target.closest('.cot-devolucion-proveedor');
-    if (devolucionBtn) { generarDevolucionProveedor(devolucionBtn.dataset.prov); return; }
+    if (devolucionBtn) { abrirModalDevolucion(devolucionBtn.dataset.prov); return; }
 
     const historialBtn = e.target.closest('.cot-ver-historial');
     if (historialBtn) { abrirHistorialModal(historialBtn.dataset.cod, historialBtn.dataset.desc); return; }
@@ -2751,7 +2813,7 @@ function initModalProveedor() {
     renderModalProveedorItems();
   });
   document.getElementById('cotprov_devolucion')?.addEventListener('click', () => {
-    if (PROV_MODAL_ID) generarDevolucionProveedor(PROV_MODAL_ID);
+    if (PROV_MODAL_ID) abrirModalDevolucion(PROV_MODAL_ID);
   });
   document.getElementById('cotprov_exportar_pendientes')?.addEventListener('click', () => {
     if (PROV_MODAL_ID) exportarPendientesProveedor(PROV_MODAL_ID);
@@ -3911,6 +3973,7 @@ export function init() {
   document.getElementById('cot_agregar_item')?.addEventListener('click', abrirModalAgregarItem);
   document.getElementById('fCOTITEM')?.addEventListener('submit', guardarItemManual);
   document.getElementById('fALTERNATIVO')?.addEventListener('submit', confirmarAlternativo);
+  document.getElementById('fCOTDEVOLUCION')?.addEventListener('submit', confirmarGenerarDevolucion);
   document.getElementById('coti_unidad')?.addEventListener('change', actualizarVisibilidadKgManual);
   initAutocompleteCatalogo();
 

@@ -328,7 +328,7 @@
 <div class="modal-ov" id="mNOTAPEDIDO">
 <div class="modal" style="width:920px;max-width:95vw">
   <button type="button" class="mcls" aria-label="Cerrar ventana" onclick="cm('mNOTAPEDIDO')">×</button>
-  <div class="mtitle">+ Nueva Nota de Pedido <span id="np_numero_preview" style="color:var(--muted);font-weight:400;font-size:13px"></span></div>
+  <div class="mtitle"><span id="np_modal_titulo">+ Nueva Nota de Pedido</span> <span id="np_numero_preview" style="color:var(--muted);font-weight:400;font-size:13px"></span></div>
   <form id="fNOTAPEDIDO">
     <div class="fg" style="position:relative">
       <label>Proveedor *</label>
@@ -532,6 +532,38 @@
   </form>
 </div></div>
 
+<!-- ============ MODAL — EVALUAR OC (Evaluación de Proveedores, PG-7.03) ============ -->
+<div class="modal-ov" id="mEVALUAROC">
+<div class="modal" style="max-width:460px">
+  <button type="button" class="mcls" aria-label="Cerrar ventana" onclick="cm('mEVALUAROC')">×</button>
+  <div class="mtitle" id="mEVALUAROC_t">⚠️ Evaluar esta OC</div>
+  <div class="psub" style="margin:0 0 14px">Marcá esta orden solo si tuvo algún problema real (material mal, rechazo, etc.) — una OC sin marcar cuenta como "salió bien" para la evaluación del proveedor.</div>
+  <form id="fEVALUAROC">
+    <div class="fg">
+      <label>¿Qué pasó? *</label>
+      <div style="display:flex;gap:18px;margin-top:4px">
+        <label style="display:flex;align-items:center;gap:6px;font-weight:400;cursor:pointer">
+          <input type="radio" name="eoc_resultado" value="RECHAZADO" required style="width:auto"> 🔴 Rechazado
+        </label>
+      </div>
+      <div style="display:flex;gap:18px;margin-top:8px">
+        <label style="display:flex;align-items:center;gap:6px;font-weight:400;cursor:pointer">
+          <input type="radio" name="eoc_resultado" value="APROBADO_CON_DESVIO" required style="width:auto"> 🟠 Aprobado con desvío
+        </label>
+      </div>
+    </div>
+    <div class="fg">
+      <label>Observación</label>
+      <textarea id="eoc_observacion" placeholder="Qué pasó (ej: llegó con óxido, medida distinta a la pedida)..." style="min-height:70px"></textarea>
+    </div>
+    <div class="brow">
+      <button type="button" class="btn" onclick="cm('mEVALUAROC')">Cancelar</button>
+      <button type="button" class="btn d" id="eoc_quitar" style="display:none" onclick="window.oc.quitarEvaluacionOC()">🗑️ Quitar evaluación</button>
+      <button type="submit" class="btn p">⚠️ Guardar evaluación</button>
+    </div>
+  </form>
+</div></div>
+
 <header class="app-header">
   <div class="header-brand">
     <button type="button" class="icon-button menu-toggle" id="menu-toggle" aria-label="Abrir navegación" aria-controls="app-nav" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
@@ -594,6 +626,7 @@
       <button type="button" class="nav-item" data-sec="prov-grupos" aria-controls="s-prov-grupos"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h7l2 2h9v12H3V6Z"/></svg> Grupos</button>
       <button type="button" class="nav-item" data-sec="prov-directorio" aria-controls="s-prov-directorio"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="7" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></svg> Directorio</button>
       <button type="button" class="nav-item" data-sec="prov-pendientes" aria-controls="s-prov-pendientes"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 10 18H2L12 3Z"/><path d="M12 9v5m0 3v.01"/></svg> Pendientes</button>
+      <button type="button" class="nav-item" data-sec="prov-evaluacion" aria-controls="s-prov-evaluacion"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 12l2 2 4-4"/><circle cx="12" cy="12" r="9"/></svg> Evaluación</button>
     </div>
   </div>
 
@@ -1066,6 +1099,23 @@
   </div>
   <div class="filters"><select id="pve_f_tipo"><option value="DETECTADO">Detectados sin ficha</option><option value="SIN_CONTACTO">Sin contacto</option><option value="SIN_GRUPO">Sin grupo</option></select><input id="pve_f_q" placeholder="Buscar proveedor..."></div>
   <div class="tw"><table><thead><tr><th>Proveedor</th><th>Cód. Tango</th><th>Situación</th><th>Acción</th></tr></thead><tbody id="t-prov-pendientes"></tbody></table></div>
+</div>
+
+<!-- ============ PROVEEDORES — EVALUACIÓN DE DESEMPEÑO (PG-7.03) ============ -->
+<div class="sec" id="s-prov-evaluacion">
+  <div class="ptitle">Proveedores — Evaluación de desempeño</div>
+  <div class="psub">Clasificación según PG-7.03 (ISO 9001), por cumplimiento de fecha de entrega y de calidad — se marca una OC desde Órdenes de Compra (botón "⚠️ Evaluar esta OC") solo cuando tuvo un problema real; sin marcar cuenta como "salió bien". Necesita al menos 3 entregas para clasificar.</div>
+  <div class="kpi-grid">
+    <div class="kpi"><div class="kpi-val text-green" id="pve2_k_aptoa">–</div><div class="kpi-lbl">Apto A</div></div>
+    <div class="kpi"><div class="kpi-val text-yellow" id="pve2_k_aptob">–</div><div class="kpi-lbl">Apto B</div></div>
+    <div class="kpi"><div class="kpi-val text-red" id="pve2_k_noapto">–</div><div class="kpi-lbl">No apto</div></div>
+    <div class="kpi"><div class="kpi-val" id="pve2_k_insuf">–</div><div class="kpi-lbl">Datos insuficientes</div></div>
+  </div>
+  <div class="filters"><input id="pve2_f_q" placeholder="Buscar proveedor..."></div>
+  <div class="tw"><table>
+    <thead><tr><th>Proveedor</th><th>Clasificación</th><th>Calidad</th><th>Fecha de entrega</th><th>Reclamos</th></tr></thead>
+    <tbody id="t-prov-evaluacion"></tbody>
+  </table></div>
 </div>
 
 <!-- ============ NOTAS DE PEDIDO ============ -->
@@ -1567,6 +1617,21 @@
   </form>
 </div></div>
 
+<!-- ============ MODAL — GENERAR DEVOLUCIÓN A UN PROVEEDOR ============ -->
+<div class="modal-ov" id="mCOTDEVOLUCION">
+<div class="modal" style="max-width:460px">
+  <button type="button" class="mcls" aria-label="Cerrar ventana" onclick="cm('mCOTDEVOLUCION')">×</button>
+  <div class="mtitle">📄 Generar devolución</div>
+  <div class="psub" style="margin:0 0 14px">Compara el precio de este proveedor contra el mejor conseguido, ítem por ítem.</div>
+  <form id="fCOTDEVOLUCION">
+    <div class="fg" style="display:flex;align-items:flex-start;gap:8px">
+      <input type="checkbox" id="devol_mostrar_proveedor" style="margin-top:3px">
+      <label for="devol_mostrar_proveedor" style="font-weight:normal">Mostrar a qué proveedor corresponde el mejor precio (si no se tilda, el PDF solo muestra el número, sin identificarlo)</label>
+    </div>
+    <div class="brow"><button type="button" class="btn" onclick="cm('mCOTDEVOLUCION')">Cancelar</button><button type="submit" class="btn p">📄 Generar PDF</button></div>
+  </form>
+</div></div>
+
 <!-- ============ MODAL — CARGAR PRECIOS DE UN PROVEEDOR ============ -->
 <div class="modal-ov" id="mCOTPROV">
 <div class="modal" style="width:640px;max-width:95vw">
@@ -1591,7 +1656,7 @@
   </div>
   <div class="brow">
     <button type="button" class="bsm" id="cotprov_exportar_pendientes" title="Exportar a Excel los ítems de este bloque que este proveedor todavía no cotizó">📥 Sin cotizar</button>
-    <button type="button" class="bsm" id="cotprov_devolucion" title="Generar PDF con el precio de este proveedor vs. el mejor conseguido, para pasarle una devolución — no revela a qué otro proveedor corresponde">📄 Devolución</button>
+    <button type="button" class="bsm" id="cotprov_devolucion" title="Generar PDF con el precio de este proveedor vs. el mejor conseguido, para pasarle una devolución">📄 Devolución</button>
     <button type="button" class="btn p" onclick="cm('mCOTPROV')">Listo, comparar</button>
   </div>
 </div></div>

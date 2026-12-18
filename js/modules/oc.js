@@ -16,8 +16,9 @@
 // figura en el último archivo donde apareció.
 // ============================================================
 import { SB } from '../supabase-client.js';
-import { toast, fmt, norm, fechaISO, txt, num, fetchAll, escAttr, escJsArg, obtenerDolarEnFecha, irAHistorialDeArticulo } from '../utils.js';
+import { toast, fmt, norm, fechaISO, txt, num, fetchAll, escAttr, escJsArg, obtenerDolarEnFecha, irAHistorialDeArticulo, om, cm } from '../utils.js';
 import { isDisclosureOpen, setDisclosure } from '../motion.js';
+import { getUsuarioActual } from '../login.js';
 
 let LINEAS = [];
 // Tango (el export de OC) no trae ninguna columna de unidad de medida —
@@ -67,6 +68,20 @@ let DESC_ADIC = new Map();
 let MATCH_INDEX = new Map(); // `${proveedor_id}|${cod_articulo}` -> [{precioUSD, fecha, nro_solicitud}]
 let PROV_COD_TANGO = new Map(); // cod_tango -> proveedor_id (compras_proveedores)
 let MATCH_POR_LINEA = new WeakMap(); // línea de compras_oc_lineas (objeto) -> {nro_solicitud, fecha, diffPct} | ausente
+
+// ------------------------------------------------------------
+// Evaluación de Proveedores (PG-7.03, ver CLAUDE.md sección 16) — un
+// botón "⚠️ Evaluar esta OC" por orden, para marcar las que tuvieron un
+// problema real (rechazo o aprobado con desvío). Una OC sin marcar
+// cuenta como "salió bien" por default — mismo criterio con el que
+// históricamente se usó el F-92 (solo se registraban los reclamos,
+// nunca las entregas que salieron bien). El % de cumplimiento por
+// proveedor (Proveedores → Evaluación) sale solo de contar sus OC ya
+// completadas/recibidas contra cuántas de esas quedaron marcadas acá —
+// no hace falta cargar nada a mano para las que salieron bien.
+// ------------------------------------------------------------
+let EVALUACIONES = new Map(); // orden_compra -> fila de compras_proveedores_evaluaciones
+let OC_A_EVALUAR = null;
 
 // Mismo criterio que formatOTExport() en cotizaciones.js (duplicada a
 // propósito entre módulos, ver CLAUDE.md) — le saca los ceros a la
@@ -410,7 +425,7 @@ function agruparPorOrden(lineas) {
   for (const l of lineas) {
     if (!map.has(l.orden_compra)) {
       map.set(l.orden_compra, {
-        orden_compra: l.orden_compra, fecha: l.fecha, proveedor_nombre: l.proveedor_nombre, comprador_nombre: l.comprador_nombre,
+        orden_compra: l.orden_compra, fecha: l.fecha, proveedor_nombre: l.proveedor_nombre, proveedor_cod: l.proveedor_cod, comprador_nombre: l.comprador_nombre,
         importe: 0, recibido: 0, pendiente: 0, algunaRecibida: false, algunaPendiente: false,
         algunaPendienteReal: false, algunSaldoResidual: false, lineas: [],
       });
@@ -570,6 +585,14 @@ function renderTabla(tbodyId, grupos) {
         <div><span class="badge ${badge.cls}"${tituloBadge}>${badge.txt}</span>${origenLinea}${linkHistorial}</div>
       </div>`;
     }).join('');
+    // Evaluación de Proveedores (PG-7.03, ver CLAUDE.md sección 16) — si
+    // ya se marcó esta OC, un badge con el veredicto (que también abre el
+    // modal para corregirla/quitarla); si no, un botón neutro para
+    // marcarla recién cuando haga falta.
+    const evaluacion = EVALUACIONES.get(g.orden_compra);
+    const botonEval = evaluacion
+      ? `<button class="bsm sto-accion" style="color:${evaluacion.resultado === 'RECHAZADO' ? 'var(--red)' : 'var(--orange)'}" title="${escAttr(evaluacion.observacion || 'Sin observación cargada')}" onclick="window.oc.abrirEvaluarOC('${escJsArg(g.orden_compra)}')">${evaluacion.resultado === 'RECHAZADO' ? '🔴 Rechazada' : '🟠 Con desvío'}</button>`
+      : `<button class="bsm sto-accion" title="Marcar un problema real con esta OC (rechazo o aprobado con desvío)" onclick="window.oc.abrirEvaluarOC('${escJsArg(g.orden_compra)}')">⚠️ Evaluar</button>`;
     return `<tr class="oc-row" tabindex="0" aria-expanded="false">
       <td><span class="oc-chevron" aria-hidden="true">▸</span> ${g.orden_compra}${origenOrden}</td>
       <td>${fmt(g.fecha)}</td>
@@ -578,7 +601,7 @@ function renderTabla(tbodyId, grupos) {
       <td>${g.lineas.length}</td>
       <td><span class="badge ${ESTADO_CLASE[est]}">${ESTADO_LABEL[est]}</span></td>
       <td>${fmtPesos(g.importe)}</td>
-      <td><button class="bsm d oc-del" title="Eliminar esta OC del tablero (no afecta a Tango)" onclick="window.oc.eliminarOrden('${g.orden_compra}')">🗑️</button></td>
+      <td>${botonEval} <button class="bsm d oc-del" title="Eliminar esta OC del tablero (no afecta a Tango)" onclick="window.oc.eliminarOrden('${g.orden_compra}')">🗑️</button></td>
     </tr>
     <tr class="oc-detail" style="display:none"><td colspan="8">${detalle}</td></tr>`;
   }).join('');
@@ -617,6 +640,77 @@ async function eliminarOrden(orden) {
   const { error } = await SB.from('compras_oc_lineas').delete().eq('orden_compra', orden);
   if (error) { toast(error.message, 'er'); return; }
   toast(`✓ OC ${orden} eliminada del tablero`);
+  const secId = document.querySelector('.sec.on')?.id?.replace(/^s-/, '');
+  if (secId) render(secId);
+}
+
+// ------------------------------------------------------------
+// Evaluación de Proveedores (PG-7.03) — abrir/guardar/quitar el
+// veredicto de una OC puntual. El proveedor se resuelve solo por
+// cod_tango (mismo cruce que ya usa el resto del módulo, ver
+// construirIndiceCotizaciones()); si todavía no tiene ficha propia en
+// compras_proveedores se le crea en el momento (mismo criterio que un
+// proveedor "detectado" en Proveedores/Cotizaciones, ver CLAUDE.md 7.2).
+// ------------------------------------------------------------
+function abrirEvaluarOC(orden) {
+  const g = agruparPorOrden(LINEAS).find(x => x.orden_compra === orden);
+  if (!g) return;
+  OC_A_EVALUAR = orden;
+  const existente = EVALUACIONES.get(orden);
+  document.getElementById('mEVALUAROC_t').textContent = `⚠️ Evaluar OC ${orden} — ${g.proveedor_nombre || 'sin proveedor'}`;
+  document.querySelectorAll('input[name="eoc_resultado"]').forEach(r => { r.checked = r.value === existente?.resultado; });
+  const obs = document.getElementById('eoc_observacion');
+  if (obs) obs.value = existente?.observacion || '';
+  const quitarBtn = document.getElementById('eoc_quitar');
+  if (quitarBtn) quitarBtn.style.display = existente ? '' : 'none';
+  om('mEVALUAROC');
+}
+
+async function confirmarEvaluarOC(e) {
+  e.preventDefault();
+  const orden = OC_A_EVALUAR;
+  const g = agruparPorOrden(LINEAS).find(x => x.orden_compra === orden);
+  if (!orden || !g) return;
+  const resultado = document.querySelector('input[name="eoc_resultado"]:checked')?.value;
+  if (!resultado) { toast('Elegí Rechazado o Aprobado con desvío', 'er'); return; }
+  const observacion = document.getElementById('eoc_observacion')?.value.trim() || null;
+
+  let proveedorId = g.proveedor_cod ? PROV_COD_TANGO.get(g.proveedor_cod) : null;
+  if (!proveedorId && g.proveedor_cod) {
+    const { data: nuevo, error: eNuevo } = await SB.from('compras_proveedores')
+      .insert({ nombre: g.proveedor_nombre, cod_tango: g.proveedor_cod }).select().single();
+    if (!eNuevo) { proveedorId = nuevo.id; PROV_COD_TANGO.set(g.proveedor_cod, proveedorId); }
+  }
+
+  const payload = {
+    orden_compra: orden,
+    proveedor_id: proveedorId,
+    proveedor_nombre: g.proveedor_nombre || null,
+    resultado,
+    observacion,
+    creado_por: getUsuarioActual()?.nombre || null,
+  };
+  const { data, error } = await SB.from('compras_proveedores_evaluaciones').upsert(payload, { onConflict: 'orden_compra' }).select().single();
+  if (error) { toast(error.message, 'er'); return; }
+
+  EVALUACIONES.set(orden, data);
+  OC_A_EVALUAR = null;
+  cm('mEVALUAROC');
+  toast(`✓ Evaluación guardada para la OC ${orden}`);
+  const secId = document.querySelector('.sec.on')?.id?.replace(/^s-/, '');
+  if (secId) render(secId);
+}
+
+async function quitarEvaluacionOC() {
+  const orden = OC_A_EVALUAR;
+  if (!orden) return;
+  if (!confirm(`¿Quitar la evaluación de la OC ${orden}? Vuelve a contar como "sin problemas" para el proveedor.`)) return;
+  const { error } = await SB.from('compras_proveedores_evaluaciones').delete().eq('orden_compra', orden);
+  if (error) { toast(error.message, 'er'); return; }
+  EVALUACIONES.delete(orden);
+  OC_A_EVALUAR = null;
+  cm('mEVALUAROC');
+  toast(`✓ Evaluación de la OC ${orden} eliminada`);
   const secId = document.querySelector('.sec.on')?.id?.replace(/^s-/, '');
   if (secId) render(secId);
 }
@@ -891,10 +985,11 @@ export async function render(secId) {
   const tbodyId = TBODY_POR_SECCION[secId];
   if (tbodyId) { const tb = document.getElementById(tbodyId); if (tb) tb.innerHTML = '<tr><td colspan="7" class="loading">Cargando...</td></tr>'; }
 
-  const [{ data, error }, { data: saldos, error: eSaldos }, { data: materialesKg, error: eKg }] = await Promise.all([
+  const [{ data, error }, { data: saldos, error: eSaldos }, { data: materialesKg, error: eKg }, { data: evaluaciones, error: eEval }] = await Promise.all([
     fetchAll(() => SB.from('compras_oc_lineas').select('*')),
     fetchAll(() => SB.from('compras_stock_saldos').select('cod_articulo,unidad_medida,desc_adicional')),
     fetchAll(() => SB.from('compras_materot_items').select('cod_articulo,desc_adicional,cant_cotiz,kg_cotiz,cant_plan,kg_plan,cant_solic,kg_solic,comprado,kgs_comprados,cant_asig,kg_asig,recibido,kg_recibido,entregado,kg_entregado')),
+    fetchAll(() => SB.from('compras_proveedores_evaluaciones').select('*')),
   ]);
   if (error) {
     if (tbodyId) { const tb = document.getElementById(tbodyId); if (tb) tb.innerHTML = `<tr><td colspan="7" style="color:var(--red);padding:12px">${error.message}</td></tr>`; }
@@ -903,6 +998,11 @@ export async function render(secId) {
   LINEAS = data || [];
   if (!eSaldos) UNIDADES = new Map((saldos || []).filter(s => s.unidad_medida).map(s => [s.cod_articulo, s.unidad_medida]));
   KG_POR_UNIDAD = eKg ? new Map() : construirFactoresKg(materialesKg || []);
+  // sql/037_proveedores_evaluacion_oc.sql todavía puede no estar corrida
+  // en la base real — si la tabla no existe, el módulo sigue funcionando
+  // igual, solo sin badges de evaluación (mismo criterio de tolerancia
+  // que cargarProveedoresConCuit() en Notas de Pedido, ver CLAUDE.md 8.3).
+  EVALUACIONES = eEval ? new Map() : new Map((evaluaciones || []).map(ev => [ev.orden_compra, ev]));
   // Materiales OT primero, Stock pisa después — no hay un criterio real
   // para preferir una fuente sobre la otra (las dos vienen de Capataz y
   // deberían traer el mismo texto), el orden es arbitrario.
@@ -943,5 +1043,7 @@ export function init() {
   document.getElementById('ocd-ir-comp')?.addEventListener('click', () => document.querySelector('.nav-item[data-sec="oc-comp"]')?.click());
   document.getElementById('ocd-ir-todas')?.addEventListener('click', () => document.querySelector('.nav-item[data-sec="oc-todas"]')?.click());
 
-  window.oc = { eliminarOrden, irAHistorialArticulo: irAHistorialDeArticulo };
+  document.getElementById('fEVALUAROC')?.addEventListener('submit', confirmarEvaluarOC);
+
+  window.oc = { eliminarOrden, irAHistorialArticulo: irAHistorialDeArticulo, abrirEvaluarOC, quitarEvaluacionOC };
 }

@@ -20,6 +20,7 @@ import { getUsuarioActual } from '../login.js';
 let NOTAS = [];
 let PROVEEDORES = [];
 let OC_LINEAS_MIN = []; // solo orden_compra + proveedor_nombre, para sugerir al vincular
+let NP_EDITANDO_ID = null; // null = modal en modo alta; un id = modo edición (ver editarNota())
 
 function simboloMoneda(moneda) {
   return moneda === 'USD' ? 'U$S' : '$';
@@ -284,6 +285,7 @@ function renderLista() {
       <td>${estadoBadge} ${antig}</td>
       <td>
         <button class="bsm sto-accion" onclick="window.notasPedido.descargarPdf('${n.id}')">📄 PDF</button>
+        <button class="bsm sto-accion" onclick="window.notasPedido.editarNota('${n.id}')" title="Corregir cualquier dato de la NP (proveedor, OT, ítems, etc.)">✏️ Editar</button>
         <button class="bsm sto-accion" onclick="window.notasPedido.editarNotaAclaratoria('${n.id}')" title="Agregar/editar la leyenda que se imprime en el PDF">📝 Nota</button>
         ${accionVinculo}
         <button class="bsm d sto-accion" onclick="window.notasPedido.eliminarNota('${n.id}')">🗑️</button>
@@ -362,6 +364,9 @@ function recalcularTotalesModal() {
 }
 
 function abrirNuevaNota() {
+  NP_EDITANDO_ID = null;
+  const tituloEl = document.getElementById('np_modal_titulo');
+  if (tituloEl) tituloEl.textContent = '+ Nueva Nota de Pedido';
   document.getElementById('fNOTAPEDIDO')?.reset();
   const sug = document.getElementById('np_proveedor_sug');
   if (sug) sug.style.display = 'none';
@@ -395,6 +400,77 @@ function abrirNuevaNota() {
     const maxNum = NOTAS.reduce((m, x) => Math.max(m, x.numero || 0), 0);
     preview.textContent = maxNum ? `— N° ${maxNum + 1} (estimado)` : '';
   }
+  recalcularTotalesModal();
+  om('mNOTAPEDIDO');
+}
+
+// Reabre el mismo modal de alta, pero precargado con los datos de una NP
+// ya existente — para poder corregir cualquier campo (ej. un OT que se
+// olvidó cargar) sin tener que borrarla y crearla de cero. Caso real del
+// usuario, 2026-12-18: una NP de TDL S.A. quedó sin O.T. cargado.
+// guardarNota() hace un update() en vez de insert() mientras
+// NP_EDITANDO_ID esté seteado (ver más abajo).
+function editarNota(id) {
+  const n = NOTAS.find(x => x.id === id);
+  if (!n) return;
+  NP_EDITANDO_ID = id;
+
+  const tituloEl = document.getElementById('np_modal_titulo');
+  if (tituloEl) tituloEl.textContent = '✏️ Editar Nota de Pedido';
+  const preview = document.getElementById('np_numero_preview');
+  if (preview) preview.textContent = `— N° ${n.numero}`;
+
+  document.getElementById('np_proveedor').value = n.proveedor_nombre || '';
+  const sug = document.getElementById('np_proveedor_sug');
+  if (sug) sug.style.display = 'none';
+  document.getElementById('np_fecha').value = n.fecha || today();
+  document.getElementById('np_ot').value = n.ot || '';
+  document.getElementById('np_cuit').value = n.cuit || '';
+
+  const tb = document.getElementById('np_items_body');
+  if (tb) tb.innerHTML = '';
+  const items = Array.isArray(n.items) && n.items.length ? n.items : [{}];
+  items.forEach(it => {
+    agregarFilaItem();
+    const fila = tb?.lastElementChild;
+    if (!fila) return;
+    fila.querySelector('.np-it-cant').value = it.cantidad ?? '';
+    fila.querySelector('.np-it-uni').value = it.unidad || '';
+    const desc = fila.querySelector('.np-it-desc');
+    desc.value = it.descripcion || '';
+    autoGrowTextarea(desc);
+    fila.querySelector('.np-it-precio').value = it.precio ?? '';
+  });
+
+  document.getElementById('np_mas_iva').checked = n.mas_iva !== false;
+  document.getElementById('np_moneda').value = n.moneda || 'ARS';
+  document.getElementById('np_bonificacion').value = n.bonificacion ?? '';
+  document.getElementById('np_fecha_entrega').value = n.fecha_entrega || '';
+
+  const epChk = document.getElementById('np_entrega_parcial_chk');
+  const epDet = document.getElementById('np_entrega_parcial_detalle');
+  if (epChk) epChk.checked = !!n.entrega_parcial;
+  if (epDet) { epDet.value = n.entrega_parcial || ''; epDet.style.display = n.entrega_parcial ? '' : 'none'; }
+
+  // Condiciones de pago: si el valor guardado no está entre las opciones
+  // fijas del <select>, es un texto libre cargado vía "Otra (especificar)…"
+  // (ver leerCondicionesPago()) — se restaura ese modo en vez de perderlo.
+  const condSel = document.getElementById('np_condiciones_pago');
+  const condOtra = document.getElementById('np_condiciones_pago_otra');
+  const opcionesFijas = [...(condSel?.options || [])].map(o => o.value).filter(v => v && v !== '__otra__');
+  const esOtra = !!n.condiciones_pago && !opcionesFijas.includes(n.condiciones_pago);
+  if (condSel) condSel.value = esOtra ? '__otra__' : (n.condiciones_pago || '');
+  if (condOtra) { condOtra.style.display = esOtra ? '' : 'none'; condOtra.value = esOtra ? n.condiciones_pago : ''; }
+
+  document.getElementById('np_lugar_entrega').value = n.lugar_entrega || '';
+  document.getElementById('np_cotizacion_ref').value = n.cotizacion_ref || '';
+  document.getElementById('np_adjuntos').value = n.adjuntos || '';
+  const foto = document.getElementById('np_adjunto_foto');
+  if (foto) foto.value = '';
+  document.getElementById('np_nota_aclaratoria').value = n.nota_aclaratoria || '';
+  const revisadoPor = document.getElementById('np_revisado_por');
+  if (revisadoPor) revisadoPor.textContent = getUsuarioActual()?.nombre || '–';
+
   recalcularTotalesModal();
   om('mNOTAPEDIDO');
 }
@@ -453,12 +529,21 @@ async function guardarNota(e) {
     revisado_por: getUsuarioActual()?.nombre || null,
   };
 
-  const { data, error } = await SB.from('compras_notas_pedido').insert(payload).select().single();
+  const idEditando = NP_EDITANDO_ID;
+  const query = idEditando
+    ? SB.from('compras_notas_pedido').update(payload).eq('id', idEditando).select().single()
+    : SB.from('compras_notas_pedido').insert(payload).select().single();
+  const { data, error } = await query;
   if (error) { toast(error.message, 'er'); return; }
 
-  NOTAS.unshift(data);
+  if (idEditando) {
+    NOTAS = NOTAS.map(x => x.id === idEditando ? data : x);
+    NP_EDITANDO_ID = null;
+  } else {
+    NOTAS.unshift(data);
+  }
   cm('mNOTAPEDIDO');
-  toast(`✓ Nota de Pedido N° ${data.numero} creada`);
+  toast(idEditando ? `✓ NP ${data.numero} actualizada` : `✓ Nota de Pedido N° ${data.numero} creada`);
   // La foto NUNCA se guarda en la base — solo se usa acá, en el momento, para
   // meterla en el PDF que se descarga ahora. Si se vuelve a descargar el PDF
   // más adelante desde la lista, ya no va a estar (queda el aviso en "adjuntos").
@@ -910,5 +995,5 @@ export function init() {
   initExpandCollapse('voc_lista');
   initAutocompleteProveedor();
 
-  window.notasPedido = { descargarPdf, vincularOC, confirmarVincularOC, desvincular, cerrarNota, reabrirNota, eliminarNota, editarNotaAclaratoria };
+  window.notasPedido = { descargarPdf, vincularOC, confirmarVincularOC, desvincular, cerrarNota, reabrirNota, eliminarNota, editarNotaAclaratoria, editarNota };
 }
