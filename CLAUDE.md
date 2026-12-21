@@ -551,7 +551,10 @@ mismo criterio de "mejor no decir nada" que el resto del feature.
 
 Cada fila de la tabla (en Abiertas/Completadas/Todas) suma un botón **"⚠️ Evaluar esta OC"** para marcar
 un problema real (Rechazado / Aprobado con desvío) de cara a PG-7.03 — detalle completo, incluido el
-criterio de "solo se marca lo que salió mal", en la sección 16.
+criterio de "solo se marca lo que salió mal", en la sección 16. Además, si la OC tiene alguna línea
+"⚠️ Cerrada sin recibir" (ver 5.3) y todavía no se evaluó a mano, la fila suma un badge con ese mismo
+aviso — cuenta solo, sin cargar nada, como un "desvío básico" (más leve que una evaluación manual) en el
+cálculo de cumplimiento de ese proveedor, ver 16.2.
 
 ---
 
@@ -3927,6 +3930,31 @@ Por eso el diseño final es, a propósito, mucho más liviano que "cargar cada e
 - **Una sola evaluación vigente por OC** (`orden_compra` como clave primaria) — si aparece un problema
   nuevo en la misma orden, se corrige la observación existente en vez de acumular filas.
 
+**Desvío básico — automático, sin cargar nada** (pedido explícito del usuario, 2026-12-21, viendo una OC
+con una línea "⚠️ Cerrada sin recibir" — ver 5.3 — y preguntando por qué eso no contaba en ningún lado
+como indicador de cumplimiento: "quisiera que tenga algún indicador de cumplimiento de OC por ejemplo
+esto que tiene cerrados sin recibir quiero que sea también un indicador"). A diferencia del
+"⚠️ Evaluar esta OC" (que requiere que el usuario la marque a mano — una "devolución escrita"), este
+indicador se calcula solo: cualquier OC con al menos una línea "Cerrada sin recibir" (`estadoLinea()` en
+`js/modules/oc.js`, el mismo criterio ya usado para el badge de línea — ver 5.3) cuenta como un
+**desvío básico** para ese proveedor en `calcularEvaluaciones()` (`js/modules/proveedores.js`),
+**salvo que esa misma OC ya tenga una evaluación manual** (Rechazado o Aprobado con desvío) — en ese caso
+la manual manda y no se cuenta doble. Confirmado explícitamente con el usuario que debía pesar menos que
+un reclamo cargado a mano ("debería ser un desvío pero un desvío básico, lo que debe ser un desvío mayor
+es cuando doy una devolución escrita") — por eso un desvío básico pesa **la mitad** (`PESO_DESVIO_BASICO
+= 0.5`) de un desvío mayor (la evaluación manual `APROBADO_CON_DESVIO`) al calcular `apPct`/`rPct` para
+la clasificación Apto A/B/No apto (ver 16.4). Es un valor de referencia razonable para "más leve pero
+real", no una cifra que haya pedido el usuario con un número exacto — ajustable si hace falta más
+adelante. Se ve en dos lugares:
+- **Órdenes de Compra**: la fila de la OC (no solo el detalle línea por línea) suma un badge
+  "⚠️ Cerrada sin recibir" junto al botón de evaluación — pero solo mientras esa OC no tenga ya una
+  evaluación manual (si la tiene, el badge de la evaluación ya es la señal principal, no hace falta
+  duplicar el aviso).
+- **Proveedores → Evaluación**: el detalle de cada proveedor lista sus desvíos básicos igual que los
+  reclamos manuales (con el mismo patrón `.oc-row`/`.oc-detail`), marcados "⚠️ Desvío básico (auto)" para
+  distinguirlos de un reclamo cargado a mano, y el resumen de calidad separa "N con desvío mayor" de
+  "N con desvío básico (auto)".
+
 ### 16.3 El otro eje: cumplimiento de fecha, sin inventar una fecha comprometida
 
 Tango **no exporta ninguna fecha comprometida de entrega** para una OC suelta (solo `FECHA`, la de
@@ -3946,6 +3974,10 @@ de donde esa pareja (comprometida vs. real) **ya existe** en el sistema:
   simplicidad que el resto del tablero (`diasHabilesEntre()` en `js/modules/proveedores.js`).
 
 ### 16.4 Cómo se combinan los dos ejes
+
+Dentro del eje de calidad, el desvío efectivo que se resta del % aprobado es
+`desvío_mayor + desvío_básico × 0,5` (ver 16.2) — un proveedor con varios desvíos básicos puede terminar
+pesando como uno mayor, pero nunca al mismo ritmo artículo por artículo.
 
 Cada eje necesita **mínimo 3 datos** para aplicar (mismo mínimo que pide PG-7.03, "3 entregas sucesivas").
 La clasificación final es **la peor de las dos** (si solo un eje tiene datos suficientes, se usa ese
@@ -4222,6 +4254,18 @@ Ya decidido al construir Evaluación de Proveedores (PG-7.03, 2026-12-18):
 - [x] Sin migrar el historial 2014-2022 del F-92 real al cálculo automático (sin fecha comprometida
   confiable para la mayoría, hubiera sesgado el cálculo) — queda como referencia histórica nomás, ver
   sección 16.7.
+
+Ya decidido al agregar el desvío básico automático ("Cerrada sin recibir") a Evaluación de Proveedores
+(2026-12-21):
+- [x] Una OC con alguna línea "⚠️ Cerrada sin recibir" cuenta sola como un problema de calidad, sin que
+  el usuario tenga que marcarla con "⚠️ Evaluar" — pedido explícito del usuario, ver sección 16.2.
+- [x] Pesa **la mitad** de un desvío manual (`APROBADO_CON_DESVIO`) — confirmado explícitamente con el
+  usuario: "debería ser un desvío pero un desvío básico, lo que debe ser un desvío mayor es cuando doy
+  una devolución escrita" — misma sección.
+- [x] Si la OC ya tiene una evaluación manual, esa manda y no se cuenta también como desvío básico (no
+  se duplica el castigo) — misma sección.
+- [x] El badge "⚠️ Cerrada sin recibir" se agregó también a la fila de la OC en Órdenes de Compra (no
+  solo al detalle de línea que ya existía) — pedido explícito del usuario.
 
 Todavía sin decidir:
 - [ ] Materiales OT: sumar un importador en el tablero para el PDF de presupuesto — se confirmó

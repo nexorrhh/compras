@@ -427,7 +427,7 @@ function agruparPorOrden(lineas) {
       map.set(l.orden_compra, {
         orden_compra: l.orden_compra, fecha: l.fecha, proveedor_nombre: l.proveedor_nombre, proveedor_cod: l.proveedor_cod, comprador_nombre: l.comprador_nombre,
         importe: 0, recibido: 0, pendiente: 0, algunaRecibida: false, algunaPendiente: false,
-        algunaPendienteReal: false, algunSaldoResidual: false, lineas: [],
+        algunaPendienteReal: false, algunSaldoResidual: false, algunaCerradaSinRecibir: false, lineas: [],
       });
     }
     const g = map.get(l.orden_compra);
@@ -440,6 +440,11 @@ function agruparPorOrden(lineas) {
       if (esSaldoResidual(l)) g.algunSaldoResidual = true;
       else g.algunaPendienteReal = true;
     }
+    // Indicador de cumplimiento (ver CLAUDE.md sección 16) — si alguna
+    // línea quedó "Cerrada sin recibir" (ver estadoLinea() más abajo) se
+    // marca a nivel de OC completa, para avisar en la fila sin tener que
+    // desplegar el detalle línea por línea.
+    if (estadoLinea(l) === 'CERRADA_SIN_RECIBIR') g.algunaCerradaSinRecibir = true;
     g.lineas.push(l);
     if (l.fecha && (!g.fecha || l.fecha < g.fecha)) g.fecha = l.fecha;
   }
@@ -593,6 +598,15 @@ function renderTabla(tbodyId, grupos) {
     const botonEval = evaluacion
       ? `<button class="bsm sto-accion" style="color:${evaluacion.resultado === 'RECHAZADO' ? 'var(--red)' : 'var(--orange)'}" title="${escAttr(evaluacion.observacion || 'Sin observación cargada')}" onclick="window.oc.abrirEvaluarOC('${escJsArg(g.orden_compra)}')">${evaluacion.resultado === 'RECHAZADO' ? '🔴 Rechazada' : '🟠 Con desvío'}</button>`
       : `<button class="bsm sto-accion" title="Marcar un problema real con esta OC (rechazo o aprobado con desvío)" onclick="window.oc.abrirEvaluarOC('${escJsArg(g.orden_compra)}')">⚠️ Evaluar</button>`;
+    // Indicador automático de cumplimiento (ver CLAUDE.md sección 16): si
+    // ya se evaluó a mano, ese badge (arriba) ya es la señal principal —
+    // este aviso solo se muestra mientras no hay evaluación manual, para
+    // no duplicar el mensaje (coincide con el criterio de
+    // calcularEvaluaciones() en proveedores.js: cuenta como desvío básico
+    // solo si no hay evaluación manual sobre la misma OC).
+    const avisoCerradaSinRecibir = (g.algunaCerradaSinRecibir && !evaluacion)
+      ? `<span class="badge revisar-cierre" style="margin-right:6px" title="Cuenta como un desvío básico (automático) en Proveedores → Evaluación">⚠️ Cerrada sin recibir</span>`
+      : '';
     return `<tr class="oc-row" tabindex="0" aria-expanded="false">
       <td><span class="oc-chevron" aria-hidden="true">▸</span> ${g.orden_compra}${origenOrden}</td>
       <td>${fmt(g.fecha)}</td>
@@ -601,7 +615,7 @@ function renderTabla(tbodyId, grupos) {
       <td>${g.lineas.length}</td>
       <td><span class="badge ${ESTADO_CLASE[est]}">${ESTADO_LABEL[est]}</span></td>
       <td>${fmtPesos(g.importe)}</td>
-      <td>${botonEval} <button class="bsm d oc-del" title="Eliminar esta OC del tablero (no afecta a Tango)" onclick="window.oc.eliminarOrden('${g.orden_compra}')">🗑️</button></td>
+      <td>${avisoCerradaSinRecibir}${botonEval} <button class="bsm d oc-del" title="Eliminar esta OC del tablero (no afecta a Tango)" onclick="window.oc.eliminarOrden('${g.orden_compra}')">🗑️</button></td>
     </tr>
     <tr class="oc-detail" style="display:none"><td colspan="8">${detalle}</td></tr>`;
   }).join('');

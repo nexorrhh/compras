@@ -36,7 +36,7 @@ async function cargarTodo() {
     fetchAll(() => SB.from('compras_proveedores').select('*').order('nombre')),
     fetchAll(() => SB.from('compras_proveedores_grupos').select('*')),
     fetchAll(() => SB.from('compras_proveedores_contactos').select('*')),
-    fetchAll(() => SB.from('compras_oc_lineas').select('proveedor_cod,proveedor_nombre,articulo_cod,articulo_desc,importe,fecha,orden_compra,cant_recibida')),
+    fetchAll(() => SB.from('compras_oc_lineas').select('proveedor_cod,proveedor_nombre,articulo_cod,articulo_desc,importe,fecha,orden_compra,cant_recibida,cant_pedida,cant_pendiente')),
     fetchAll(() => SB.from('compras_proveedores_evaluaciones').select('*')),
     fetchAll(() => SB.from('compras_notas_pedido').select('proveedor_id,estado,fecha_entrega,vinculada_en')),
     fetchAll(() => SB.from('compras_ing_terceriza_pedidos').select('*')),
@@ -513,7 +513,15 @@ function initExpandCollapse(tbodyId) {
 //   OC con algo recibido (compras_oc_lineas) más las marcadas a mano
 //   desde Órdenes de Compra ("⚠️ Evaluar esta OC",
 //   compras_proveedores_evaluaciones) — una OC sin marcar cuenta como
-//   "salió bien" (ver CLAUDE.md sección 16).
+//   "salió bien" (ver CLAUDE.md sección 16). Dentro de "con desvío" hay
+//   dos niveles: DESVÍO MAYOR (una evaluación manual tipo
+//   APROBADO_CON_DESVIO — "devolución escrita", pedido explícito del
+//   usuario) pesa como un desvío completo; DESVÍO BÁSICO (automático —
+//   una OC con alguna línea "⚠️ Cerrada sin recibir" en Órdenes de
+//   Compra, sin que el usuario la haya marcado a mano) pesa la mitad —
+//   es un problema real pero más leve, no amerita el mismo peso que un
+//   reclamo explícito. Si la OC ya tiene una evaluación manual, esa
+//   manda y no se cuenta también como básico (no se duplica el castigo).
 // - FECHA: % de entregas a tiempo (tolerancia +5 días hábiles, sin
 //   feriados), tomado de donde YA hay fecha comprometida vs. real en el
 //   sistema — Notas de Pedido vinculadas a una OC (fecha_entrega vs.
@@ -529,6 +537,23 @@ function initExpandCollapse(tbodyId) {
 // Sin datos suficientes en ninguno de los dos, queda "Insuficiente".
 // ============================================================
 const MIN_ENTREGAS_EVALUACION = 3;
+const PESO_DESVIO_BASICO = 0.5;
+
+// Mismo criterio que esSaldoResidual()/estadoLinea() en oc.js (duplicado
+// a propósito entre módulos, ver CLAUDE.md sección 11) — una línea
+// "Cerrada sin recibir" es la que Tango cerró (cant_pendiente=0) sin que
+// llegara lo pedido, típicamente porque se compró a otro proveedor por
+// fuera de esta OC. Un saldo residual (diferencia decimal mínima,
+// REVISAR_CIERRE en oc.js) no cuenta como esto.
+const TOLERANCIA_CIERRE_EVAL = 0.01;
+function esLineaCerradaSinRecibir(l) {
+  const pedida = Number(l.cant_pedida || 0);
+  const recibida = Number(l.cant_recibida || 0);
+  const pendiente = Number(l.cant_pendiente || 0);
+  const esSaldoResidual = pendiente > 0 && pendiente <= TOLERANCIA_CIERRE_EVAL && Math.abs(pedida - recibida) <= TOLERANCIA_CIERRE_EVAL;
+  if (esSaldoResidual || pendiente > 0) return false;
+  return pedida > 0.01 && recibida < pedida - 0.01;
+}
 const ORDEN_CLASE_EVAL = { APTO_A: 0, APTO_B: 1, NO_APTO: 2 };
 const ORDEN_CLASE_EVAL_ORDENAR = { NO_APTO: 0, APTO_B: 1, APTO_A: 2, INSUFICIENTE: 3 };
 const CLASE_EVAL_LABEL = { APTO_A: 'Apto A', APTO_B: 'Apto B', NO_APTO: 'No apto', INSUFICIENTE: 'Datos insuficientes' };
@@ -598,14 +623,17 @@ function calcularEvaluaciones() {
   const ocPorOrden = new Map();
   for (const l of OC_LINEAS) {
     if (!l.orden_compra) continue;
-    if (!ocPorOrden.has(l.orden_compra)) ocPorOrden.set(l.orden_compra, { proveedor_cod: l.proveedor_cod, algunaRecibida: false });
-    if ((l.cant_recibida || 0) > 0) ocPorOrden.get(l.orden_compra).algunaRecibida = true;
+    if (!ocPorOrden.has(l.orden_compra)) ocPorOrden.set(l.orden_compra, { proveedor_cod: l.proveedor_cod, fecha: l.fecha, algunaRecibida: false, algunaCerradaSinRecibir: false });
+    const g = ocPorOrden.get(l.orden_compra);
+    if ((l.cant_recibida || 0) > 0) g.algunaRecibida = true;
+    if (esLineaCerradaSinRecibir(l)) g.algunaCerradaSinRecibir = true;
+    if (l.fecha && (!g.fecha || l.fecha < g.fecha)) g.fecha = l.fecha;
   }
   const codATango = new Map(PROVEEDORES.filter(p => p.cod_tango).map(p => [p.cod_tango, p.id]));
 
-  const porProveedor = new Map(); // proveedorId -> { nombre, entregas:Set, evaluaciones:[], fechas:[] }
+  const porProveedor = new Map(); // proveedorId -> { nombre, entregas:Set, evaluaciones:[], fechas:[], ordenesEvaluadas:Set, ocsCerradasSinRecibir:Map }
   const get = (id, nombre) => {
-    if (!porProveedor.has(id)) porProveedor.set(id, { nombre: nombre || '(sin nombre)', entregas: new Set(), evaluaciones: [], fechas: [] });
+    if (!porProveedor.has(id)) porProveedor.set(id, { nombre: nombre || '(sin nombre)', entregas: new Set(), evaluaciones: [], fechas: [], ordenesEvaluadas: new Set(), ocsCerradasSinRecibir: new Map() });
     const entry = porProveedor.get(id);
     if (nombre && entry.nombre === '(sin nombre)') entry.nombre = nombre;
     return entry;
@@ -614,13 +642,16 @@ function calcularEvaluaciones() {
   for (const [orden, g] of ocPorOrden) {
     const proveedorId = g.proveedor_cod ? codATango.get(g.proveedor_cod) : null;
     if (!proveedorId || !g.algunaRecibida) continue;
-    get(proveedorId, PROVEEDORES.find(p => p.id === proveedorId)?.nombre).entregas.add(orden);
+    const entry = get(proveedorId, PROVEEDORES.find(p => p.id === proveedorId)?.nombre);
+    entry.entregas.add(orden);
+    if (g.algunaCerradaSinRecibir) entry.ocsCerradasSinRecibir.set(orden, g.fecha);
   }
   for (const ev of EVALUACIONES_LIST) {
     if (!ev.proveedor_id) continue;
     const entry = get(ev.proveedor_id, ev.proveedor_nombre);
     entry.entregas.add(ev.orden_compra);
     entry.evaluaciones.push(ev);
+    entry.ordenesEvaluadas.add(ev.orden_compra);
   }
   for (const par of [...paresFechaDesdeNP(), ...paresFechaDesdeIngTerceriza()]) {
     get(par.proveedorId, PROVEEDORES.find(p => p.id === par.proveedorId)?.nombre).fechas.push(par);
@@ -630,10 +661,16 @@ function calcularEvaluaciones() {
   for (const [id, info] of porProveedor) {
     const totalCalidad = info.entregas.size;
     const rechazos = info.evaluaciones.filter(e => e.resultado === 'RECHAZADO').length;
-    const conDesvio = info.evaluaciones.filter(e => e.resultado === 'APROBADO_CON_DESVIO').length;
-    const apPct = totalCalidad ? ((totalCalidad - rechazos - conDesvio) / totalCalidad) * 100 : null;
+    const conDesvioMayor = info.evaluaciones.filter(e => e.resultado === 'APROBADO_CON_DESVIO').length;
+    // Desvío básico: OC con alguna línea "Cerrada sin recibir" que el
+    // usuario todavía no evaluó a mano — si ya la evaluó, esa evaluación
+    // manda y no se cuenta también acá (ver nota arriba de la función).
+    const basicosSinEvaluar = [...info.ocsCerradasSinRecibir.entries()].filter(([orden]) => !info.ordenesEvaluadas.has(orden));
+    const conDesvioBasico = basicosSinEvaluar.length;
+    const desvioEfectivo = conDesvioMayor + conDesvioBasico * PESO_DESVIO_BASICO;
+    const apPct = totalCalidad ? ((totalCalidad - rechazos - desvioEfectivo) / totalCalidad) * 100 : null;
     const rPct = totalCalidad ? (rechazos / totalCalidad) * 100 : null;
-    const desvioPct = totalCalidad ? (conDesvio / totalCalidad) * 100 : null;
+    const desvioPct = totalCalidad ? (desvioEfectivo / totalCalidad) * 100 : null;
     const tieneCalidad = totalCalidad >= MIN_ENTREGAS_EVALUACION;
 
     const totalFechas = info.fechas.length;
@@ -647,10 +684,11 @@ function calcularEvaluaciones() {
 
     resultado.push({
       proveedorId: id, nombre: info.nombre,
-      totalCalidad, rechazos, conDesvio, apPct, rPct, desvioPct, tieneCalidad,
+      totalCalidad, rechazos, conDesvioMayor, conDesvioBasico, apPct, rPct, desvioPct, tieneCalidad,
       totalFechas, aTiempo, pctFecha, tieneFecha,
       cCalidad, cFecha, clasificacion,
       evaluaciones: [...info.evaluaciones].sort((a, b) => (b.creado_en || '').localeCompare(a.creado_en || '')),
+      desviosBasicos: basicosSinEvaluar.map(([orden, fecha]) => ({ orden_compra: orden, fecha })).sort((a, b) => (b.fecha || '').localeCompare(a.fecha || '')),
     });
   }
   resultado.sort((a, b) => ORDEN_CLASE_EVAL_ORDENAR[a.clasificacion] - ORDEN_CLASE_EVAL_ORDENAR[b.clasificacion] || a.nombre.localeCompare(b.nombre, 'es'));
@@ -660,18 +698,29 @@ function calcularEvaluaciones() {
 function fmtPctEval(n) { return n == null ? '–' : `${n.toFixed(0)}%`; }
 
 function filaEvaluacion(f) {
-  const detalleReclamos = f.evaluaciones.length
-    ? f.evaluaciones.map(e => `<div class="oc-linea">
+  const reclamosManuales = f.evaluaciones.map(e => `<div class="oc-linea">
         <div class="oc-linea-desc">OC ${escAttr(e.orden_compra)}</div>
         <div>Resultado: <span class="badge ${e.resultado === 'RECHAZADO' ? 'vencido' : 'porvencer'}">${e.resultado === 'RECHAZADO' ? 'Rechazado' : 'Aprobado con desvío'}</span></div>
         <div>Fecha: <strong>${e.creado_en ? fmt(e.creado_en.slice(0, 10)) : '–'}</strong></div>
         <div>Observación: ${escAttr(e.observacion || '–')}</div>
-      </div>`).join('')
+      </div>`);
+  // Desvío básico: detectado solo (OC con alguna línea "Cerrada sin
+  // recibir" en Órdenes de Compra), sin que el usuario haya cargado una
+  // evaluación manual — ver calcularEvaluaciones().
+  const desviosBasicos = f.desviosBasicos.map(d => `<div class="oc-linea">
+        <div class="oc-linea-desc">OC ${escAttr(d.orden_compra)}</div>
+        <div>Resultado: <span class="badge revisar-cierre">⚠️ Desvío básico (auto)</span></div>
+        <div>Fecha: <strong>${d.fecha ? fmt(d.fecha) : '–'}</strong></div>
+        <div style="color:var(--muted)">Motivo: Cerrada en Tango sin recibir lo pedido — detectado solo, sin cargar nada. Si corresponde un reclamo formal, marcala a mano desde Órdenes de Compra ("⚠️ Evaluar")</div>
+      </div>`);
+  const detalleReclamos = (reclamosManuales.length || desviosBasicos.length)
+    ? reclamosManuales.join('') + desviosBasicos.join('')
     : '<div style="color:var(--muted);padding:8px">Sin reclamos cargados</div>';
 
   const detFecha = f.tieneFecha ? `${fmtPctEval(f.pctFecha)} a tiempo (${f.aTiempo}/${f.totalFechas})`
     : f.totalFechas ? `Insuficiente (${f.totalFechas}/${MIN_ENTREGAS_EVALUACION})` : 'Sin datos';
-  const detCalidad = f.tieneCalidad ? `${fmtPctEval(f.apPct)} aprobado · ${fmtPctEval(f.rPct)} rechazado (${f.totalCalidad} entregas)`
+  const detCalidad = f.tieneCalidad
+    ? `${fmtPctEval(f.apPct)} aprobado · ${fmtPctEval(f.rPct)} rechazado${f.conDesvioMayor ? ` · ${f.conDesvioMayor} con desvío mayor` : ''}${f.conDesvioBasico ? ` · ${f.conDesvioBasico} con desvío básico (auto)` : ''} (${f.totalCalidad} entregas)`
     : f.totalCalidad ? `Insuficiente (${f.totalCalidad}/${MIN_ENTREGAS_EVALUACION})` : 'Sin datos';
 
   return `<tr class="oc-row" tabindex="0" aria-expanded="false">
@@ -679,7 +728,7 @@ function filaEvaluacion(f) {
     <td><span class="badge ${CLASE_EVAL_BADGE[f.clasificacion]}">${CLASE_EVAL_LABEL[f.clasificacion]}</span></td>
     <td>${detCalidad}</td>
     <td>${detFecha}</td>
-    <td>${f.evaluaciones.length}</td>
+    <td>${f.evaluaciones.length + f.desviosBasicos.length}</td>
   </tr>
   <tr class="oc-detail" style="display:none"><td colspan="5">${detalleReclamos}</td></tr>`;
 }
