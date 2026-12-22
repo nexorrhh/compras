@@ -372,6 +372,18 @@ Dashboard inicial (con gráficos) y sub-vistas de solo lectura, en vez de una so
 - La tabla es la misma en las 3 sub-vistas con tabla (Dashboard no tiene tabla): agrupada por **orden
   de compra** (no por línea), con la fila resumen desplegable mostrando el detalle de artículos
   (cantidad pedida/recibida/pendiente, precio unitario e importe por línea).
+- **Buscador de artículo** (pedido explícito del usuario, 2026-12-22: "a qué orden de compra corresponde
+  o a qué orden de compra se compró ese artículo" — antes había que revisarlo a mano, línea por línea, o
+  consultarlo directo en Supabase): un input de texto en las 3 sub-vistas con tabla (`oc_f_articulo` en
+  Todas, `oca_f_articulo` en Abiertas, `occ_f_articulo` en Completadas) filtra por código **o**
+  descripción (acento/case-insensitive vía `norm()`, incluida la descripción completa con
+  `desc_adicional`, ver 5.4) — `filtrarPorArticulo()` en `js/modules/oc.js`, compartida por las tres.
+  Filtra las **líneas** antes de agrupar por OC (igual criterio que proveedor/comprador/mes): solo
+  quedan visibles las órdenes que tengan al menos una línea con ese artículo, y los KPIs/gráficos se
+  recalculan sobre ese subconjunto. Se aplica en vivo al tipear (evento `input`, mismo criterio que el
+  resto de los buscadores de texto del tablero — Pendientes de Cotizaciones, Por OT de Materiales OT) en
+  vez de esperar a perder el foco. "📥 Exportar pendientes (.xlsx)" de Abiertas también lo respeta, igual
+  que ya respeta proveedor/comprador/mes.
 - Estado de una OC — **PENDIENTE** (nada recibido todavía), **PARCIAL** (llegó parte),
   **REVISAR_CIERRE** (solo queda un residuo mínimo) o **COMPLETADA** (no queda saldo pendiente) — se
   calcula por cantidades, no por dinero (ver `estadoOC()` en `js/modules/oc.js`).

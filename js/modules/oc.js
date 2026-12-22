@@ -729,16 +729,30 @@ async function quitarEvaluacionOC() {
   if (secId) render(secId);
 }
 
+// Buscador de artículo (código o descripción) — pedido explícito del
+// usuario para poder saber a qué OC corresponde/se compró un artículo
+// puntual, sin tener que consultarlo a mano. Acento/case-insensitive
+// (mismo criterio que el resto del tablero, ver norm() en utils.js) y
+// busca tanto en el código como en la descripción completa (incluido
+// el agregado de desc_adicional, ver descripcionCompleta()).
+function filtrarPorArticulo(lineas, q) {
+  const n = norm(q || '').trim();
+  if (!n) return lineas;
+  return lineas.filter(l => norm(l.articulo_cod).includes(n) || norm(descripcionCompleta(l.articulo_desc, l.articulo_cod)).includes(n));
+}
+
 function aplicarFiltrosYRender() {
   const provSel = document.getElementById('oc_f_prov')?.value || '';
   const compSel = document.getElementById('oc_f_comp')?.value || '';
   const mesSel = document.getElementById('oc_f_mes')?.value || '';
   const estSel = document.getElementById('oc_f_est')?.value || '';
+  const articuloSel = document.getElementById('oc_f_articulo')?.value || '';
 
   let lineas = LINEAS;
   if (provSel) lineas = lineas.filter(l => l.proveedor_nombre === provSel);
   if (compSel) lineas = lineas.filter(l => l.comprador_nombre === compSel);
   if (mesSel) lineas = lineas.filter(l => l.fecha?.slice(0, 7) === mesSel);
+  lineas = filtrarPorArticulo(lineas, articuloSel);
 
   let grupos = agruparPorOrden(lineas);
   if (estSel) grupos = grupos.filter(g => estadoOC(g) === estSel);
@@ -900,11 +914,13 @@ function renderAbiertas() {
   const prov = document.getElementById('oca_f_prov')?.value || '';
   const comp = document.getElementById('oca_f_comp')?.value || '';
   const mes = document.getElementById('oca_f_mes')?.value || '';
+  const articulo = document.getElementById('oca_f_articulo')?.value || '';
 
   let lineas = LINEAS;
   if (prov) lineas = lineas.filter(l => l.proveedor_nombre === prov);
   if (comp) lineas = lineas.filter(l => l.comprador_nombre === comp);
   if (mes) lineas = lineas.filter(l => l.fecha?.slice(0, 7) === mes);
+  lineas = filtrarPorArticulo(lineas, articulo);
 
   const grupos = agruparPorOrden(lineas).filter(g => estadoOC(g) !== 'COMPLETADA');
   const porEstado = { PENDIENTE: 0, PARCIAL: 0, REVISAR_CIERRE: 0 };
@@ -934,8 +950,10 @@ function exportarPendientesAbiertas() {
   const prov = document.getElementById('oca_f_prov')?.value || '';
   const comp = document.getElementById('oca_f_comp')?.value || '';
   const mes = document.getElementById('oca_f_mes')?.value || '';
+  const articulo = document.getElementById('oca_f_articulo')?.value || '';
 
   let lineas = LINEAS;
+  lineas = filtrarPorArticulo(lineas, articulo);
   if (prov) lineas = lineas.filter(l => l.proveedor_nombre === prov);
   if (comp) lineas = lineas.filter(l => l.comprador_nombre === comp);
   if (mes) lineas = lineas.filter(l => l.fecha?.slice(0, 7) === mes);
@@ -973,11 +991,13 @@ function renderSeccionEstado(prefix, tbodyId, estadoFijo) {
   const prov = document.getElementById(`${prefix}_f_prov`)?.value || '';
   const comp = document.getElementById(`${prefix}_f_comp`)?.value || '';
   const mes = document.getElementById(`${prefix}_f_mes`)?.value || '';
+  const articulo = document.getElementById(`${prefix}_f_articulo`)?.value || '';
 
   let lineas = LINEAS;
   if (prov) lineas = lineas.filter(l => l.proveedor_nombre === prov);
   if (comp) lineas = lineas.filter(l => l.comprador_nombre === comp);
   if (mes) lineas = lineas.filter(l => l.fecha?.slice(0, 7) === mes);
+  lineas = filtrarPorArticulo(lineas, articulo);
 
   const grupos = agruparPorOrden(lineas).filter(g => estadoOC(g) === estadoFijo);
   const importeTotal = grupos.reduce((s, g) => s + g.importe, 0);
@@ -1041,14 +1061,17 @@ export function init() {
     if (file) cargarArchivo(file);
   });
   ['oc_f_prov', 'oc_f_comp', 'oc_f_mes', 'oc_f_est', 'oc_f_ocultar_completadas'].forEach(id => document.getElementById(id)?.addEventListener('change', aplicarFiltrosYRender));
+  document.getElementById('oc_f_articulo')?.addEventListener('input', aplicarFiltrosYRender);
   initExpandCollapse('t-oc');
 
   ['prov', 'comp', 'mes'].forEach(k => document.getElementById(`oca_f_${k}`)?.addEventListener('change', renderAbiertas));
+  document.getElementById('oca_f_articulo')?.addEventListener('input', renderAbiertas);
   initExpandCollapse('t-oc-abiertas');
   document.getElementById('oca_export')?.addEventListener('click', exportarPendientesAbiertas);
 
   SECCIONES_ESTADO.forEach(({ prefix, tbodyId, estado }) => {
     ['prov', 'comp', 'mes'].forEach(k => document.getElementById(`${prefix}_f_${k}`)?.addEventListener('change', () => renderSeccionEstado(prefix, tbodyId, estado)));
+    document.getElementById(`${prefix}_f_articulo`)?.addEventListener('input', () => renderSeccionEstado(prefix, tbodyId, estado));
     initExpandCollapse(tbodyId);
   });
 
