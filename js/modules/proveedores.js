@@ -21,8 +21,6 @@ let PROVEEDOR_ACTUAL_CONTACTO = null;
 let SELECTOR_GRUPO_ID = null;
 // Evaluación de Proveedores (PG-7.03) — ver calcularEvaluaciones() más abajo.
 let EVALUACIONES_LIST = [];
-let NOTAS_PARA_FECHA = [];
-let ING_TERCERIZA_PARA_FECHA = [];
 
 const ORDEN_ESTADO = { PREFERIDO: 0, ACTIVO: 1, ALTERNATIVO: 2, SUSPENDIDO: 3 };
 
@@ -31,15 +29,13 @@ function fmtPesos(n) {
 }
 
 async function cargarTodo() {
-  const [g, pv, pg, ct, oc, ev, np, ing] = await Promise.all([
+  const [g, pv, pg, ct, oc, ev] = await Promise.all([
     SB.from('compras_grupos').select('*').order('nombre'),
     fetchAll(() => SB.from('compras_proveedores').select('*').order('nombre')),
     fetchAll(() => SB.from('compras_proveedores_grupos').select('*')),
     fetchAll(() => SB.from('compras_proveedores_contactos').select('*')),
     fetchAll(() => SB.from('compras_oc_lineas').select('proveedor_cod,proveedor_nombre,articulo_cod,articulo_desc,importe,fecha,orden_compra,cant_recibida,cant_pedida,cant_pendiente')),
     fetchAll(() => SB.from('compras_proveedores_evaluaciones').select('*')),
-    fetchAll(() => SB.from('compras_notas_pedido').select('proveedor_id,estado,fecha_entrega,vinculada_en')),
-    fetchAll(() => SB.from('compras_ing_terceriza_pedidos').select('*')),
   ]);
   const error = g.error || pv.error || pg.error || ct.error || oc.error;
   if (error) throw error;
@@ -52,12 +48,8 @@ async function cargarTodo() {
   // sin la tabla, Evaluación simplemente queda sin reclamos cargados
   // (mismo criterio de tolerancia que ya usan Notas de Pedido/Ingeniería
   // Tercerizada con sus propias migraciones pendientes, ver CLAUDE.md
-  // 8.3/15.9). compras_ing_terceriza_pedidos se trae con select('*') a
-  // propósito (no nombrando contratista_proveedor_id) por el mismo
-  // motivo: esa columna depende de sql/036, todavía sin correr.
+  // 8.3/15.9).
   EVALUACIONES_LIST = ev.error ? [] : (ev.data || []);
-  NOTAS_PARA_FECHA = np.error ? [] : (np.data || []);
-  ING_TERCERIZA_PARA_FECHA = ing.error ? [] : (ing.data || []);
   if (!GRUPO_ACTUAL_ID || !GRUPOS.some(x => x.id === GRUPO_ACTUAL_ID)) GRUPO_ACTUAL_ID = GRUPOS[0]?.id || null;
 }
 
@@ -507,34 +499,37 @@ function initExpandCollapse(tbodyId) {
 // ============================================================
 // Evaluación de Proveedores (PG-7.03 "Selección y Evaluación de
 // desempeño Proveedores") — reemplaza el F-43/F-58/F-92 manual, sin
-// actualizarse desde 2022. Dos ejes, igual que el procedimiento:
+// actualizarse desde 2022. Un solo eje, CALIDAD:
 //
-// - CALIDAD: % Aprobado/Rechazado/Aprobado con desvío sobre el total de
-//   OC con algo recibido (compras_oc_lineas) más las marcadas a mano
-//   desde Órdenes de Compra ("⚠️ Evaluar esta OC",
-//   compras_proveedores_evaluaciones) — una OC sin marcar cuenta como
-//   "salió bien" (ver CLAUDE.md sección 16). Dentro de "con desvío" hay
-//   dos niveles: DESVÍO MAYOR (una evaluación manual tipo
-//   APROBADO_CON_DESVIO — "devolución escrita", pedido explícito del
-//   usuario) pesa como un desvío completo; DESVÍO BÁSICO (automático —
-//   una OC con alguna línea "⚠️ Cerrada sin recibir" en Órdenes de
-//   Compra, sin que el usuario la haya marcado a mano) pesa la mitad —
-//   es un problema real pero más leve, no amerita el mismo peso que un
-//   reclamo explícito. Si la OC ya tiene una evaluación manual, esa
-//   manda y no se cuenta también como básico (no se duplica el castigo).
-// - FECHA: % de entregas a tiempo (tolerancia +5 días hábiles, sin
-//   feriados), tomado de donde YA hay fecha comprometida vs. real en el
-//   sistema — Notas de Pedido vinculadas a una OC (fecha_entrega vs.
-//   vinculada_en, aproximación: el momento en que se la vinculó) e
-//   Ingeniería Tercerizada (fecha_entrega_comprometida vs.
-//   fecha_entrega_real, por estructura). Una OC "suelta" sin ninguna de
-//   las dos no participa de este eje — Tango no exporta ninguna fecha
-//   comprometida de entrega, no se inventa una.
+// % Aprobado/Rechazado/Aprobado con desvío sobre el total de OC con
+// algo recibido (compras_oc_lineas) más las marcadas a mano desde
+// Órdenes de Compra ("⚠️ Evaluar esta OC",
+// compras_proveedores_evaluaciones) — una OC sin marcar cuenta como
+// "salió bien" (ver CLAUDE.md sección 16). Dentro de "con desvío" hay
+// dos niveles: DESVÍO MAYOR (una evaluación manual tipo
+// APROBADO_CON_DESVIO — "devolución escrita", pedido explícito del
+// usuario) pesa como un desvío completo; DESVÍO BÁSICO (automático —
+// una OC con alguna línea "⚠️ Cerrada sin recibir" en Órdenes de
+// Compra, sin que el usuario la haya marcado a mano) pesa la mitad —
+// es un problema real pero más leve, no amerita el mismo peso que un
+// reclamo explícito. Si la OC ya tiene una evaluación manual, esa
+// manda y no se cuenta también como básico (no se duplica el castigo).
 //
-// Cada eje necesita mínimo 3 entregas para aplicar (mismo mínimo que
-// pide PG-7.03); la clasificación final es la PEOR de los dos ejes que
-// sí tengan datos suficientes (si solo uno tiene datos, se usa ese).
-// Sin datos suficientes en ninguno de los dos, queda "Insuficiente".
+// SIN eje de cumplimiento de fecha de entrega (retirado 2026-12-22,
+// pedido explícito del usuario): el procedimiento original medía
+// también % de entregas a tiempo, pero el usuario señaló que es un
+// criterio injusto en la práctica — a Compras le piden material "de la
+// noche a la mañana" y el momento real de entrega depende de factores
+// que ni Compras ni el proveedor controlan (cortes de ruta, urgencias
+// mal planificadas, etc.) — "no hay un criterio justo". Clasificar a un
+// proveedor por eso sería penalizar algo que no necesariamente es su
+// culpa. El seguimiento de fecha comprometida vs. real SIGUE existiendo
+// en Notas de Pedido (semáforo por NP) e Ingeniería Tercerizada (badge
+// de cumplimiento por estructura) — eso no se tocó, son trackers de un
+// documento puntual, no un veredicto de aptitud agregado del proveedor.
+//
+// Necesita mínimo 3 entregas para clasificar (mismo mínimo que pide
+// PG-7.03); sin eso, queda "Insuficiente".
 // ============================================================
 const MIN_ENTREGAS_EVALUACION = 3;
 const PESO_DESVIO_BASICO = 0.5;
@@ -554,64 +549,14 @@ function esLineaCerradaSinRecibir(l) {
   if (esSaldoResidual || pendiente > 0) return false;
   return pedida > 0.01 && recibida < pedida - 0.01;
 }
-const ORDEN_CLASE_EVAL = { APTO_A: 0, APTO_B: 1, NO_APTO: 2 };
 const ORDEN_CLASE_EVAL_ORDENAR = { NO_APTO: 0, APTO_B: 1, APTO_A: 2, INSUFICIENTE: 3 };
 const CLASE_EVAL_LABEL = { APTO_A: 'Apto A', APTO_B: 'Apto B', NO_APTO: 'No apto', INSUFICIENTE: 'Datos insuficientes' };
 const CLASE_EVAL_BADGE = { APTO_A: 'vigente', APTO_B: 'porvencer', NO_APTO: 'vencido', INSUFICIENTE: 'pendiente' };
 
-// Cuenta días hábiles (lun-vie) entre dos fechas ISO, sin importar el
-// orden — no modela feriados argentinos, mismo criterio de simplicidad
-// que el resto del tablero (ver CLAUDE.md sección 16).
-function diasHabilesEntre(a, b) {
-  let d1 = new Date(a + 'T12:00:00');
-  let d2 = new Date(b + 'T12:00:00');
-  if (d1 > d2) { const tmp = d1; d1 = d2; d2 = tmp; }
-  let dias = 0;
-  const cur = new Date(d1);
-  while (cur < d2) {
-    cur.setDate(cur.getDate() + 1);
-    const dow = cur.getDay();
-    if (dow !== 0 && dow !== 6) dias++;
-  }
-  return dias;
-}
-function entregaATiempo(comprometida, real) {
-  if (real <= comprometida) return true;
-  return diasHabilesEntre(comprometida, real) <= 5;
-}
-
-function paresFechaDesdeNP() {
-  return NOTAS_PARA_FECHA
-    .filter(n => n.estado === 'VINCULADA' && n.proveedor_id && n.fecha_entrega && n.vinculada_en)
-    .map(n => ({ proveedorId: n.proveedor_id, comprometida: n.fecha_entrega, real: n.vinculada_en.slice(0, 10) }));
-}
-function paresFechaDesdeIngTerceriza() {
-  const out = [];
-  for (const p of ING_TERCERIZA_PARA_FECHA) {
-    if (!p.contratista_proveedor_id) continue;
-    for (const it of (Array.isArray(p.items) ? p.items : [])) {
-      if (it.fecha_entrega_comprometida && it.fecha_entrega_real) {
-        out.push({ proveedorId: p.contratista_proveedor_id, comprometida: it.fecha_entrega_comprometida, real: it.fecha_entrega_real });
-      }
-    }
-  }
-  return out;
-}
-
-function claseFechaDe(pct) {
-  if (pct >= 50) return 'APTO_A';
-  if (pct >= 20) return 'APTO_B';
-  return 'NO_APTO';
-}
 function claseCalidadDe(apPct, rPct) {
   if (apPct >= 70 && rPct <= 5) return 'APTO_A';
   if (apPct >= 50 && rPct <= 15) return 'APTO_B';
   return 'NO_APTO';
-}
-function peorClaseEval(a, b) {
-  if (!a) return b;
-  if (!b) return a;
-  return ORDEN_CLASE_EVAL[a] >= ORDEN_CLASE_EVAL[b] ? a : b;
 }
 
 function calcularEvaluaciones() {
@@ -631,9 +576,9 @@ function calcularEvaluaciones() {
   }
   const codATango = new Map(PROVEEDORES.filter(p => p.cod_tango).map(p => [p.cod_tango, p.id]));
 
-  const porProveedor = new Map(); // proveedorId -> { nombre, entregas:Set, evaluaciones:[], fechas:[], ordenesEvaluadas:Set, ocsCerradasSinRecibir:Map }
+  const porProveedor = new Map(); // proveedorId -> { nombre, entregas:Set, evaluaciones:[], ordenesEvaluadas:Set, ocsCerradasSinRecibir:Map }
   const get = (id, nombre) => {
-    if (!porProveedor.has(id)) porProveedor.set(id, { nombre: nombre || '(sin nombre)', entregas: new Set(), evaluaciones: [], fechas: [], ordenesEvaluadas: new Set(), ocsCerradasSinRecibir: new Map() });
+    if (!porProveedor.has(id)) porProveedor.set(id, { nombre: nombre || '(sin nombre)', entregas: new Set(), evaluaciones: [], ordenesEvaluadas: new Set(), ocsCerradasSinRecibir: new Map() });
     const entry = porProveedor.get(id);
     if (nombre && entry.nombre === '(sin nombre)') entry.nombre = nombre;
     return entry;
@@ -653,9 +598,6 @@ function calcularEvaluaciones() {
     entry.evaluaciones.push(ev);
     entry.ordenesEvaluadas.add(ev.orden_compra);
   }
-  for (const par of [...paresFechaDesdeNP(), ...paresFechaDesdeIngTerceriza()]) {
-    get(par.proveedorId, PROVEEDORES.find(p => p.id === par.proveedorId)?.nombre).fechas.push(par);
-  }
 
   const resultado = [];
   for (const [id, info] of porProveedor) {
@@ -673,20 +615,12 @@ function calcularEvaluaciones() {
     const desvioPct = totalCalidad ? (desvioEfectivo / totalCalidad) * 100 : null;
     const tieneCalidad = totalCalidad >= MIN_ENTREGAS_EVALUACION;
 
-    const totalFechas = info.fechas.length;
-    const aTiempo = info.fechas.filter(p => entregaATiempo(p.comprometida, p.real)).length;
-    const pctFecha = totalFechas ? (aTiempo / totalFechas) * 100 : null;
-    const tieneFecha = totalFechas >= MIN_ENTREGAS_EVALUACION;
-
-    const cCalidad = tieneCalidad ? claseCalidadDe(apPct, rPct) : null;
-    const cFecha = tieneFecha ? claseFechaDe(pctFecha) : null;
-    const clasificacion = (cCalidad || cFecha) ? peorClaseEval(cCalidad, cFecha) : 'INSUFICIENTE';
+    const clasificacion = tieneCalidad ? claseCalidadDe(apPct, rPct) : 'INSUFICIENTE';
 
     resultado.push({
       proveedorId: id, nombre: info.nombre,
       totalCalidad, rechazos, conDesvioMayor, conDesvioBasico, apPct, rPct, desvioPct, tieneCalidad,
-      totalFechas, aTiempo, pctFecha, tieneFecha,
-      cCalidad, cFecha, clasificacion,
+      clasificacion,
       evaluaciones: [...info.evaluaciones].sort((a, b) => (b.creado_en || '').localeCompare(a.creado_en || '')),
       desviosBasicos: basicosSinEvaluar.map(([orden, fecha]) => ({ orden_compra: orden, fecha })).sort((a, b) => (b.fecha || '').localeCompare(a.fecha || '')),
     });
@@ -717,8 +651,6 @@ function filaEvaluacion(f) {
     ? reclamosManuales.join('') + desviosBasicos.join('')
     : '<div style="color:var(--muted);padding:8px">Sin reclamos cargados</div>';
 
-  const detFecha = f.tieneFecha ? `${fmtPctEval(f.pctFecha)} a tiempo (${f.aTiempo}/${f.totalFechas})`
-    : f.totalFechas ? `Insuficiente (${f.totalFechas}/${MIN_ENTREGAS_EVALUACION})` : 'Sin datos';
   const detCalidad = f.tieneCalidad
     ? `${fmtPctEval(f.apPct)} aprobado · ${fmtPctEval(f.rPct)} rechazado${f.conDesvioMayor ? ` · ${f.conDesvioMayor} con desvío mayor` : ''}${f.conDesvioBasico ? ` · ${f.conDesvioBasico} con desvío básico (auto)` : ''} (${f.totalCalidad} entregas)`
     : f.totalCalidad ? `Insuficiente (${f.totalCalidad}/${MIN_ENTREGAS_EVALUACION})` : 'Sin datos';
@@ -727,10 +659,9 @@ function filaEvaluacion(f) {
     <td><span class="oc-chevron" aria-hidden="true">▸</span> ${escAttr(f.nombre)}</td>
     <td><span class="badge ${CLASE_EVAL_BADGE[f.clasificacion]}">${CLASE_EVAL_LABEL[f.clasificacion]}</span></td>
     <td>${detCalidad}</td>
-    <td>${detFecha}</td>
     <td>${f.evaluaciones.length + f.desviosBasicos.length}</td>
   </tr>
-  <tr class="oc-detail" style="display:none"><td colspan="5">${detalleReclamos}</td></tr>`;
+  <tr class="oc-detail" style="display:none"><td colspan="4">${detalleReclamos}</td></tr>`;
 }
 
 function renderEvaluacion() {
@@ -747,7 +678,7 @@ function renderEvaluacion() {
   const tb = document.getElementById('t-prov-evaluacion');
   if (!tb) return;
   tb.innerHTML = filas.length ? filas.map(filaEvaluacion).join('')
-    : '<tr><td colspan="5" style="text-align:center;padding:18px;color:var(--muted)">Sin proveedores para evaluar todavía</td></tr>';
+    : '<tr><td colspan="4" style="text-align:center;padding:18px;color:var(--muted)">Sin proveedores para evaluar todavía</td></tr>';
 }
 
 function renderSeccion(secId) {

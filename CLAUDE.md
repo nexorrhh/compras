@@ -3967,48 +3967,51 @@ adelante. Se ve en dos lugares:
   distinguirlos de un reclamo cargado a mano, y el resumen de calidad separa "N con desvío mayor" de
   "N con desvío básico (auto)".
 
-### 16.3 El otro eje: cumplimiento de fecha, sin inventar una fecha comprometida
+### 16.3 Sin eje de cumplimiento de fecha (retirado 2026-12-22)
 
-Tango **no exporta ninguna fecha comprometida de entrega** para una OC suelta (solo `FECHA`, la de
-emisión — ver 5.1), así que pedirle al usuario que tipee una fecha comprometida por cada OC hubiera sido
-otro formulario manual más, justo lo que se quería evitar. En cambio, el eje de fecha se resuelve **gratis**
-de donde esa pareja (comprometida vs. real) **ya existe** en el sistema:
+**Versión original (2026-12-18, ya no vigente):** hasta acá existía un segundo eje, cumplimiento de
+fecha, resuelto gratis desde donde ya hay una pareja comprometida/real en el sistema — Notas de Pedido
+vinculadas a una OC (`fecha_entrega` vs. `vinculada_en`) e Ingeniería Tercerizada
+(`fecha_entrega_comprometida` vs. `fecha_entrega_real`, por estructura) — con tolerancia de +5 días
+hábiles y la clasificación final como la peor entre ese eje y el de calidad.
 
-- **Notas de Pedido vinculadas a una OC** (sección 8.2): `fecha_entrega` (comprometida) contra
-  `vinculada_en` (el momento en que Compras vinculó esa NP a la OC real — una aproximación razonable de
-  "cuándo se dio por cumplida", mismo criterio de "aceptar un proxy real" que ya usa Consolidado de
-  Compras con `confirmado_en`, ver 14.1).
-- **Ingeniería Tercerizada** (sección 15.3): `fecha_entrega_comprometida` contra `fecha_entrega_real` de
-  cada estructura, para el contratista resuelto vía `contratista_proveedor_id` (sección 15.8).
-- Una OC sin ninguna de las dos (la mayoría, hoy) **no participa de este eje** — no se inventa una fecha
-  comprometida que no existe. Puede seguir participando del eje de calidad igual.
-- **Tolerancia: +5 días hábiles** (lunes a viernes) — sin modelar feriados argentinos, mismo criterio de
-  simplicidad que el resto del tablero (`diasHabilesEntre()` en `js/modules/proveedores.js`).
+**Se retiró por completo**, pedido explícito del usuario: "a mí siempre me piden el material siempre de
+la noche a la mañana... hay muchos factores que yo no puedo contemplar... no hay un criterio justo,
+creo yo". La fecha de entrega real depende de factores que ni Compras ni el proveedor controlan (pedidos
+mal planificados, cortes de ruta, urgencias) — penalizar a un proveedor por eso sería castigar algo que
+no necesariamente es su culpa. La clasificación Apto A/B/No apto pasa a depender **únicamente** del eje
+de calidad (16.2): `claseCalidadDe(apPct, rPct)` directo, sin combinar con ningún otro eje
+(`calcularEvaluaciones()` en `js/modules/proveedores.js`) — se sacaron `diasHabilesEntre()`,
+`entregaATiempo()`, `paresFechaDesdeNP()`, `paresFechaDesdeIngTerceriza()`, `claseFechaDe()` y
+`peorClaseEval()`, y las columnas "Fecha de entrega" de la tabla (`index.html`).
 
-### 16.4 Cómo se combinan los dos ejes
+**El seguimiento de fecha por documento sigue intacto** — no se tocó nada de esto, son trackers de un
+documento puntual, no un veredicto agregado de aptitud: el semáforo de días en Notas de Pedido (sección
+8.2) y el badge de cumplimiento por estructura en Ingeniería Tercerizada (sección 15.3) se siguen viendo
+igual que antes. Lo único que cambió es que esos datos ya no alimentan la clasificación de Proveedores →
+Evaluación.
+
+### 16.4 Cómo se calcula la clasificación
 
 Dentro del eje de calidad, el desvío efectivo que se resta del % aprobado es
 `desvío_mayor + desvío_básico × 0,5` (ver 16.2) — un proveedor con varios desvíos básicos puede terminar
 pesando como uno mayor, pero nunca al mismo ritmo artículo por artículo.
 
-Cada eje necesita **mínimo 3 datos** para aplicar (mismo mínimo que pide PG-7.03, "3 entregas sucesivas").
-La clasificación final es **la peor de las dos** (si solo un eje tiene datos suficientes, se usa ese
-directamente) — una simplificación a propósito de la regla original del procedimiento (que baja un
-escalón puntual si falla el gate de calidad): tomar el peor de los dos ejes logra el mismo efecto práctico
-("una falla seria en cualquiera de los dos ejes pesa") con una implementación mucho más simple y robusta.
-Sin datos suficientes en ningún eje, el proveedor queda **"Datos insuficientes"** — ni apto ni no apto, a
-propósito, para no opinar sin base real (mismo criterio de "no inventar" de siempre).
+Necesita **mínimo 3 entregas** para aplicar (mismo mínimo que pide PG-7.03, "3 entregas sucesivas"):
+`claseCalidadDe(apPct, rPct)` directo si hay datos suficientes, si no el proveedor queda **"Datos
+insuficientes"** — ni apto ni no apto, a propósito, para no opinar sin base real (mismo criterio de "no
+inventar" de siempre).
 
 ### 16.5 Dónde se ve
 
 Nueva sub-vista **Proveedores → Evaluación** (`prov-evaluacion`, `js/modules/proveedores.js`,
 `calcularEvaluaciones()`/`renderEvaluacion()`): 4 KPIs (cantidad de proveedores Apto A / Apto B / No apto
 / Datos insuficientes) + una tabla con un buscador por nombre, una fila por proveedor con su
-clasificación (badge) y el detalle de cada eje (% aprobado/rechazado y cantidad de entregas; % a tiempo y
-cantidad de pares de fecha) — ordenada con los problemas primero (No apto → Apto B → Apto A → Datos
-insuficientes), para que salten a la vista antes que lo que ya está bien. Cada fila es expandible (mismo
-patrón `.oc-row`/`.oc-detail` que el resto del tablero) y muestra el historial de reclamos de ese
-proveedor (OC, veredicto, fecha, observación) — el reemplazo directo del F-92 en blanco.
+clasificación (badge) y el detalle de calidad (% aprobado/rechazado y cantidad de entregas) — ordenada
+con los problemas primero (No apto → Apto B → Apto A → Datos insuficientes), para que salten a la vista
+antes que lo que ya está bien. Cada fila es expandible (mismo patrón `.oc-row`/`.oc-detail` que el resto
+del tablero) y muestra el historial de reclamos de ese proveedor (OC, veredicto, fecha, observación) — el
+reemplazo directo del F-92 en blanco.
 
 ### 16.6 Modelo de datos — `sql/037_proveedores_evaluacion_oc.sql`
 
@@ -4022,11 +4025,17 @@ PIN) y `creado_en`.
 
 ### 16.7 Alcance de esta primera versión
 
-- **Cubre materiales (OC) y servicios/contratistas** (pedido explícito del usuario, apartándose del
-  alcance literal de PG-7.03, que solo habla de proveedores de materiales/insumos/mecanizados) — el eje
-  de calidad hoy solo aplica a materiales (se marca desde Órdenes de Compra), pero el eje de fecha ya
-  cubre también servicios vía Ingeniería Tercerizada; si un contratista de servicio nunca tuvo una OC de
-  materiales, su clasificación queda puramente por fecha (el eje de calidad simplemente no tiene datos).
+- **El eje de calidad hoy solo aplica a materiales** (se marca desde Órdenes de Compra) — un contratista
+  de servicio puro (sin ninguna OC de materiales a su nombre) queda siempre en "Datos insuficientes",
+  sin eje de fecha que lo pueda clasificar por otro lado (ver 16.3, retirado). Apartarse del alcance
+  literal de PG-7.03 (que solo habla de proveedores de materiales/insumos/mecanizados) para cubrir
+  también servicios/contratistas sigue siendo la intención — falta sumarles un dato real de calidad
+  propio si se quiere que lleguen a clasificar.
+- **La "evaluación de proveedores de servicios por documentación certificable"** que menciona PG-7.03
+  (para proveedores que no se pueden evaluar por fecha/calidad — ej. laboratorios de ensayos, service de
+  calibración) **no tiene ninguna funcionalidad propia en el tablero** — sigue siendo una verificación
+  manual, fuera de sistema, tal como ya la describe el procedimiento. Queda como TBD si en algún momento
+  hace falta trackearla acá (ver sección 17).
 - **Sin migrar el historial 2014-2022 del F-92 real** — decidido explícitamente con el usuario: esos
   reclamos viejos no tienen fecha comprometida de entrega para la mayoría, así que no se puede reconstruir
   bien cuántas entregas buenas hubo en el medio; migrarlos igual hubiera arrancado el cálculo sesgado para
@@ -4044,9 +4053,159 @@ PIN) y `creado_en`.
 - Priorizar/filtrar a los proveedores NO APTO en algún lugar donde se decide a quién comprarle (ej.
   Proveedores → Agenda, Cotizaciones → invitar proveedores) — hoy la clasificación es solo informativa,
   no condiciona ningún flujo de compra.
-- Evaluar si conviene modelar feriados argentinos en la tolerancia de fecha (+5 días hábiles) — se dejó
-  afuera a propósito por simplicidad, igual criterio que el resto del tablero no modela feriados en
-  ningún otro lado.
+- Darle a un contratista de servicio puro (sin OC de materiales) algún dato real de calidad propio, si se
+  quiere que pueda clasificar — hoy queda siempre en "Datos insuficientes" (ver 16.7, consecuencia directa
+  de haber retirado el eje de fecha).
+- Si hace falta, trackear en el tablero la "evaluación de proveedores de servicios por documentación
+  certificable" que menciona PG-7.03 (ver 16.7) — hoy es 100% manual/fuera de sistema.
+
+### 16.9 Revisión de los procedimientos ISO (PG-7.01/PG-7.03)
+
+Pedido explícito del usuario (2026-12-22), de cara a la auditoría del 15-16/04/2027: revisar a fondo la
+carpeta `ISO/` (copiada por el usuario para este trabajo, sin subir al repo — ver nota en sección 11)
+para ver qué más hay que adecuar al tablero además de la Evaluación de Proveedores. Se leyeron
+`PG-7.01-Compras REV 6.doc` (rev. 6, 11/17), `PG-7.03 Selección y Evaluación desempeño proveedores rev.
+4.doc` (rev. 4, 03/14) y el índice maestro (`Índice PG rev 42.doc`) — ninguno de los dos se había
+revisado desde esas fechas.
+
+**Criterio de redacción — corregido 2026-12-22, mismo día, tras una primera pasada rechazada por el
+usuario**: la primera versión de estos dos documentos describía en detalle el mecanismo interno del
+Tablero (nombres de módulo, botones, secuencia exacta de pasos de software) en reemplazo de los 4
+diagramas de flujo originales. El usuario lo frenó explícitamente: "necesito que sea más ambiguo... no
+necesito que dé tanto detalle porque me puede meter en un lío a la hora de la auditoría. Si me salto un
+paso es una no conformidad" — cuanto más literal/específico el procedimiento escrito, más superficie hay
+para una no conformidad si la operación real se desvía un poco de la letra exacta (un bypass de
+emergencia, un paso hecho en otro orden, etc.). Mismo criterio que ya se había aplicado, sin que se
+notara en el momento, al revisar el PG-6.01 de RRHH: esa revisión cambió una sola oración ("los
+registros... se llevan en forma digital en el Tablero de RRHH") y dejó el resto del texto original
+prácticamente intacto, sin describir mecánica de software en ningún lado.
+
+**La regla general para cualquier revisión de procedimiento de acá en más**: cambiar solo lo
+estrictamente necesario, conservando el texto original palabra por palabra en todo lo demás. Nombrar "el
+Tablero de Compras" como sistema único y genérico está bien (igual que RRHH), pero **nunca** nombrar
+módulos, botones o la secuencia interna de pasos de una funcionalidad puntual dentro del cuerpo del
+procedimiento — eso es implementación, no el compromiso operativo que firma la empresa.
+
+**Hallazgo real, verificado contra el texto original con `antiword` antes de escribir nada** (corrige un
+error de la primera pasada): el PG-7.01 vigente **nunca cita** F-32, F-33, F-73 ni F-03 — el único
+formulario mencionado en su texto es F-92. La correspondencia "F-32 = Pedido Interno de Materiales" que
+se había armado en la primera pasada fue una inferencia propia (emparejar el NOMBRE del formulario
+obsoleto con la frase genérica "emite pedido interno de materiales no productivo" del diagrama), no algo
+que el documento realmente dijera — **se descartó por completo**. Esos 5 formularios ya estaban
+archivados como obsoletos de antes, sin relación con esta revisión puntual, así que no hay ninguna baja
+nueva que gestionar por este cambio.
+
+- **"Talleres externos" / trabajo a terceros de fabricación** (corte, plegado, rolado de estructuras,
+  distinto de Ingeniería Tercerizada que es solo modelado) tiene formularios reales propios —
+  **F-102 "Planilla de control para talleres externos"** y **F-08 "Certificación de contratistas"** — y
+  **ningún módulo del tablero lo cubre todavía**. Queda como TBD (sección 17), sin ningún cambio al texto
+  del procedimiento por esto — el circuito de "trabajo a terceros" del PG-7.01 queda igual que en la rev.
+  6, sin mencionar el tablero en absoluto (ver más abajo).
+
+**Documentos generados** (Word, carpeta `ISO/Revisión 2026-12-22 (Tablero de Compras)/` dentro de este
+repo, sin subir a git, ver sección 11):
+- `PG-7.01-Compras rev. 7.docx` — ver el detalle de las dos vueltas de ajuste más abajo.
+- `PG-7.03-Proceso de Selección y Evaluación de desempeño de Proveedores rev. 5.docx` — único cambio
+  real: se retira el eje de cumplimiento de fecha y el ejemplo que lo ilustraba ("4 entregas sucesivas, 3
+  en fecha y una fuera de fecha..."). Las bandas de calidad, la cláusula de "documentación certificable"
+  y el párrafo final sobre el F-92 quedan textualmente iguales a la rev. 4. No necesitó ningún ajuste en
+  las vueltas siguientes (no tiene diagrama — "4. Diagrama Explicativo: No corresponde.", igual que el
+  original).
+- `Baja de formularios Compras - PG-7.01 y PG-7.03.docx` — acotada a lo que efectivamente cambia por esta
+  revisión: solo F-43/F-58/F-92 pasan a formato digital. No incluye F-32/F-33/F-73/F-05/F-03 (ver
+  hallazgo de arriba).
+
+**Diagramas como imagen, no como texto — segunda vuelta de feedback**: la primera versión de PG-7.01 ya
+tenía el texto correcto (igual que la rev. 6), pero presentaba los 4 circuitos como un párrafo con
+flechas ("→"), no como una imagen de diagrama — el usuario lo comparó de nuevo contra el de RRHH: "tiene
+un procedimiento corto, sencillo... el diagrama es un cuadrito chiquito, explicativo, simple, sencillo,
+sin nada más". Se generaron 4 imágenes de diagrama de flujo (`diagramas.py`, Python + `matplotlib`,
+estilo visual calcado del diagrama ya redibujado de PG-6.01 — cajas celestes redondeadas, rombos de
+decisión naranjas con borde rojo, flechas negras), agrupando los pasos del original por responsable/etapa
+en menos cajas (sin borrar ninguno) para que cada diagrama quedara chico — un primer intento sin agrupar
+daba ~20 pulgadas de alto, nada parecido a "chiquito".
+
+**Unificación en un único diagrama + procedimiento narrado en prosa — tercera vuelta de feedback,
+mismo día** (dos correcciones distintas, pedidas en el mismo mensaje): primero el usuario revisó el
+diagrama 1 (compras productivas) ya corregido y lo dio por bueno ("según lo que tengo ya está bien"), pero
+al mirar el diagrama 2 (trabajo a terceros) señaló que **los 4 circuitos son, en esencia, el mismo
+procedimiento** — "es exactamente lo mismo... voy a buscar proveedores, voy a buscar precios, y me voy a
+quedar con el que más me guste... con el que cumpla mi expectativa, precio y calidad... no entiendo por
+qué se divide" — y pidió unificar criterios, dejando como única aclaración real el tema de los reclamos:
+"tienen un reclamo automático en caso de hacer una orden de compra y que no me entreguen ese material".
+Además, señaló un segundo problema, independiente del diagrama: el punto "3. Procedimiento" nunca describe
+el procedimiento en sí (solo dice "Ver Punto 4" y agrega el registro digital) — a diferencia de PG-6.01
+(RRHH), que sí lo detalla, corto, en sub-puntos de prosa. Verificado comparando ambos originales con
+`antiword`/`python-docx`: el PG-7.01 original realmente nunca tuvo prosa en el punto 3 (todo el contenido
+vivía solo en los 4 diagramas), mientras que PG-6.01 sí la tiene (3.3 Ingresantes, 3.4 Evaluación de
+período de prueba, etc.) — confirma que acá faltaba agregarla, no es una resta de algo que ya estuviera.
+
+Los 4 diagramas se reemplazaron por **uno solo** ("Diagrama de flujo — Proceso general de compras"):
+sector solicitante determina la necesidad y la solicita a Compras → Compras cotiza, compara precios y
+selecciona proveedor → emite Orden de Compra o Nota de Pedido → Recepción y Despacho ingresa e inspecciona
+→ ¿OK descripción y cantidad? → ¿Calidad OK? → SI: remitos a Administración; NO (cualquiera de los dos
+rombos): Reclamos al proveedor (NOTA1). Los 2 rombos de decisión (¿OK descripción y cantidad? / ¿Calidad
+OK?) se mantuvieron separados — fusionarlos sí cambiaría la lógica real de control, a diferencia de
+agrupar cajas de texto del mismo responsable, que no pierde ninguna acción.
+
+El punto 3 "Procedimiento" sumó sub-puntos de prosa corta (3.3 a 3.6, mismo patrón numerado que PG-6.01):
+3.3 narra el circuito único (cotizar, comparar precio y calidad, emitir OC o NP); 3.4 cubre recepción e
+inspección; 3.5 lista, en 3 viñetas cortas, la única particularidad real de cada tipo de compra (qué
+entrega el sector solicitante en trabajos a terceros, que el contratista presupuesta en mano de obra, que
+el pedido nace en Pañol para insumos no productivos — sin repetir el circuito completo); 3.6 remite a
+NOTA1. NOTA1 se amplió con la frase pedida por el usuario sobre el reclamo automático ("Una Orden de
+Compra que se cierra sin que el proveedor haya entregado el material solicitado genera un reclamo en
+forma automática") — es la única mención a una funcionalidad del tablero en todo el documento, y está a
+propósito expresada como regla de negocio (qué pasa), no como mecánica de software (qué módulo/botón).
+
+**PG-7.01 rev. 7 — confirmado por el usuario (2026-12-22)**: "ese me gustó". Abrió el Word final y le hizo
+4 ajustes manuales menores, directo en el archivo de
+`ISO/Revisión 2026-12-22 (Tablero de Compras)/PG-7.01-Compras rev. 7.docx` (no en `build.js`, que se
+sincronizó después para que el script siga siendo fuente de verdad si hace falta regenerar algo):
+3.4 pasó de "Recepción y Despacho de materiales" a "Despacho y pañol"; 3.5 corrigió "especificaciones
+necesarios" → "necesarias" y sacó ", que firma el contratista" de la viñeta de mano de obra; NOTA1 cambió
+"genera un reclamo en forma automática" por "genera un **desvío** en forma automática" — más preciso,
+coincide con el término que ya usa el tablero (`PESO_DESVIO_BASICO`, sección 16.2) para distinguir este
+caso automático de un reclamo/rechazo cargado a mano. El archivo del repo ya tiene estos 4 cambios; el
+único ajuste propio fue corregir el acento del último ("desvió" → "desvío") al sincronizar `build.js`.
+
+**PG-7.03 rev. 5 y "Baja de formularios" — primera revisión, sin cambios**: tras la corrección de
+PG-7.01, se releyó el texto completo de los otros dos documentos contra el mismo criterio (procedimiento
+narrado en prosa corta, sin mecánica de software) — en esa primera pasada PG-7.03 ya tenía prosa desde el
+original (nunca dependió solo de un diagrama, a diferencia de PG-7.01) y no pareció necesitar ningún
+ajuste; "Baja de formularios" tampoco.
+
+**Las dos últimas dudas, resueltas con el usuario (2026-12-22):**
+- **Aprobador confirmado**: sí es P. Cimolai (Pablo Cimolai) — la inferencia del índice maestro era
+  correcta, no hace falta cambiar nada en el pie de ninguno de los dos documentos.
+- **Historial de revisiones anteriores**: el usuario lo completa él mismo a mano, directo en el Word
+  (mismo mecanismo que ya usó para los 4 ajustes de PG-7.01) — copiándolo de la copia vigente de cada
+  documento. No hace falta ninguna acción de mi lado para esto.
+
+**PG-7.03 reorganizado en sub-puntos cortos — corrección posterior, mismo día** (pedido explícito del
+usuario tras ver el resultado final de PG-7.01: "que sea sencillo, corto, pero que se entienda qué es lo
+que hace... si algo similar a eso"): la "primera revisión" de arriba resultó incompleta — el texto
+original de PG-7.03, aunque sí tenía prosa (a diferencia de PG-7.01), era un solo bloque de ~10 párrafos
+sin ningún sub-punto ni etiqueta, con las 3 bandas de calidad (Apto A / Apto B / No apto) escritas como 3
+párrafos casi idénticos que repetían la misma frase ("...y el resto utilizado con o sin retrabajo de
+acuerdo al criterio de Control de Calidad") tres veces — eso es lo que lo hacía sentir "complicado" a
+pesar de no tener ningún dato de más.
+
+Se reorganizó el punto 3 en sub-puntos cortos (3.1 a 3.6, mismo patrón numerado que PG-7.01/PG-6.01),
+**sin cambiar ningún criterio de clasificación** (ningún porcentaje ni umbral se tocó — a diferencia de
+PG-7.01, acá los números SON la política sustantiva del documento, no un detalle de implementación, así
+que no correspondía "ambiguar" nada de eso): 3.1 Registros (misma línea que ya tienen PG-7.01/PG-6.01,
+nueva acá); 3.2 Selección inicial del proveedor (primer contacto, 3 entregas sucesivas → Apto A); 3.3
+Evaluación continua por calidad, con las 3 bandas como **lista corta de 3 viñetas** en vez de 3 párrafos
+casi iguales, y la regla "pasa al nivel inferior" dicha una sola vez al final (antes se repetía después de
+cada banda); 3.4 Proveedores de servicios (documentación certificable); 3.5 Desvíos y reclamos (quién
+emite el acta, quién mantiene la clasificación actualizada); 3.6 Uso de la clasificación (priorizar aptos,
+no comercializar con no aptos salvo emergencia). El punto 4 ("Diagrama Explicativo: No corresponde.")
+queda igual — PG-7.03 nunca tuvo diagrama.
+
+Con esto, el tema queda cerrado del lado del contenido — solo falta que el usuario complete las filas de
+historial en el pie de los dos documentos, revise una última vez en Word, y los apruebe/firme formalmente
+junto con la hoja de baja de formularios.
 
 ## 17. Decisiones abiertas (TBD)
 
@@ -4279,6 +4438,31 @@ Ya decidido al agregar el desvío básico automático ("Cerrada sin recibir") a 
 - [x] El badge "⚠️ Cerrada sin recibir" se agregó también a la fila de la OC en Órdenes de Compra (no
   solo al detalle de línea que ya existía) — pedido explícito del usuario.
 
+Ya decidido al retirar el eje de fecha de Evaluación de Proveedores y revisar PG-7.01/PG-7.03 (2026-12-22):
+- [x] Se retira por completo el eje de cumplimiento de fecha (ver 16.3) — el usuario lo consideró un
+  criterio injusto en la práctica, dado que la fecha real de entrega depende de factores que ni Compras
+  ni el proveedor controlan. La clasificación Apto A/B/No apto pasa a depender únicamente del eje de
+  calidad. El seguimiento de fecha por documento (semáforo de Notas de Pedido, badge de Ingeniería
+  Tercerizada) no se tocó, son trackers de un documento puntual, no un veredicto agregado.
+- [x] Se redactaron PG-7.01 rev. 7 y PG-7.03 rev. 5 (Word, carpeta
+  `ISO/Revisión 2026-12-22 (Tablero de Compras)/`, sin subir a git) más una hoja de baja de formularios —
+  ver 16.9 para el detalle completo. PG-7.01 pasó por una tercera vuelta (diagrama único + procedimiento
+  narrado en prosa) antes de que el usuario lo diera por bueno con 4 ajustes propios; PG-7.03 y la hoja
+  de baja no necesitaron cambios. Aprobador confirmado (P. Cimolai); el historial real de revisiones
+  anteriores lo completa el usuario a mano en el Word.
+- [x] La "evaluación por documentación certificable" de PG-7.03 se preserva en el texto sin ninguna
+  funcionalidad nueva en el tablero — no se pidió construirla esta vez, queda como TBD.
+- [x] El gap de "talleres externos"/trabajo a terceros de fabricación (F-102/F-08) se identificó pero no
+  se construyó nada — distinto de Ingeniería Tercerizada (que es solo modelado), queda como TBD.
+- [x] **Corrección el mismo día**: la primera pasada de los dos documentos describía en detalle la
+  mecánica interna del Tablero (módulos, botones, secuencia de pasos) en vez de los diagramas originales
+  — el usuario la frenó ("necesito que sea más ambiguo... si me salto un paso es una no conformidad"). Se
+  rehicieron conservando el texto original palabra por palabra salvo el cambio mínimo indispensable en
+  cada uno — ver 16.9, que ahora documenta este criterio como regla general para cualquier revisión de
+  procedimiento futura. De paso se detectó y corrigió un error de la primera pasada: el PG-7.01 real nunca
+  citó F-32/F-33/F-73/F-03 (solo F-92) — esa correspondencia era una inferencia propia, no algo real del
+  documento.
+
 Todavía sin decidir:
 - [ ] Materiales OT: sumar un importador en el tablero para el PDF de presupuesto — se confirmó
   (2026-11-05, ver 13.13) que el archivo `3` de cada carpeta `OT/<número>/` tiene un formato Tango
@@ -4290,6 +4474,14 @@ Todavía sin decidir:
   carga en `js/main.js` asume el mismo menú que Cotizaciones, sin confirmar — ver sección 13.7).
 - [ ] Materiales OT: confirmar el menú exacto de Tango para exportar el nombre de proyecto/cliente por
   OT (ver sección 13.4).
+- [ ] ¿Conviene construir un módulo (o sub-vista) para "talleres externos" / trabajo a terceros de
+  fabricación (corte, plegado, rolado) con el detalle de F-102/F-08 (seguimiento por OT, peso, liberación,
+  certificación quincenal de avance)? Hoy ese circuito solo pasa por Notas de Pedido (cotización/pedido),
+  sin ese nivel de detalle — ver sección 16.9.
+- [ ] ¿Conviene trackear en el tablero la "evaluación de proveedores de servicios por documentación
+  certificable" de PG-7.03 (vencimiento de certificados/documentación de proveedores de servicio que no
+  se pueden evaluar por calidad)? Hoy queda 100% fuera de sistema — ver sección 16.7/16.9. Un diseño
+  posible, si hace falta, es reusar el mismo patrón de Flota → Documentos (vencimiento + archivo subido).
 - [ ] ¿Se integra el combustible/YPF Ruta al módulo Flota o queda como módulo aparte?
 - [ ] ¿Las alertas de vencimiento se envían por mail (reutilizando Resend, ya integrado en Nexo RRHH) o solo se muestran en el tablero?
 - [ ] ¿Este tablero va a alimentar de datos a la sección "Flota" del Tablero de Control Ejecutivo, o van a ser fuentes de datos separadas?
