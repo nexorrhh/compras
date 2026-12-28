@@ -21,6 +21,11 @@ let PROVEEDOR_ACTUAL_CONTACTO = null;
 let SELECTOR_GRUPO_ID = null;
 // Evaluación de Proveedores (PG-7.03) — ver calcularEvaluaciones() más abajo.
 let EVALUACIONES_LIST = [];
+// Historial real 2014-2025, migrado del Excel que Compras llevaba a mano
+// fuera del tablero (ver sql/038_proveedores_evaluacion_historico.sql y
+// CLAUDE.md sección 16.10) — ver calcularEvaluaciones() más abajo.
+let HISTORICO_TOTALES = [];
+let HISTORICO_DETALLE = [];
 
 const ORDEN_ESTADO = { PREFERIDO: 0, ACTIVO: 1, ALTERNATIVO: 2, SUSPENDIDO: 3 };
 
@@ -29,13 +34,15 @@ function fmtPesos(n) {
 }
 
 async function cargarTodo() {
-  const [g, pv, pg, ct, oc, ev] = await Promise.all([
+  const [g, pv, pg, ct, oc, ev, ht, hd] = await Promise.all([
     SB.from('compras_grupos').select('*').order('nombre'),
     fetchAll(() => SB.from('compras_proveedores').select('*').order('nombre')),
     fetchAll(() => SB.from('compras_proveedores_grupos').select('*')),
     fetchAll(() => SB.from('compras_proveedores_contactos').select('*')),
     fetchAll(() => SB.from('compras_oc_lineas').select('proveedor_cod,proveedor_nombre,articulo_cod,articulo_desc,importe,fecha,orden_compra,cant_recibida,cant_pedida,cant_pendiente')),
     fetchAll(() => SB.from('compras_proveedores_evaluaciones').select('*')),
+    fetchAll(() => SB.from('compras_proveedores_evaluacion_historico_totales').select('*')),
+    fetchAll(() => SB.from('compras_proveedores_evaluacion_historico_detalle').select('*')),
   ]);
   const error = g.error || pv.error || pg.error || ct.error || oc.error;
   if (error) throw error;
@@ -44,12 +51,14 @@ async function cargarTodo() {
   PROVEEDORES_GRUPOS = pg.data || [];
   CONTACTOS = ct.data || [];
   OC_LINEAS = oc.data || [];
-  // sql/037_proveedores_evaluacion_oc.sql todavía puede no estar corrida —
-  // sin la tabla, Evaluación simplemente queda sin reclamos cargados
-  // (mismo criterio de tolerancia que ya usan Notas de Pedido/Ingeniería
-  // Tercerizada con sus propias migraciones pendientes, ver CLAUDE.md
-  // 8.3/15.9).
+  // sql/037_proveedores_evaluacion_oc.sql / sql/038_proveedores_evaluacion_historico.sql
+  // todavía pueden no estar corridas — sin esas tablas, Evaluación
+  // simplemente queda sin reclamos/historial cargados (mismo criterio de
+  // tolerancia que ya usan Notas de Pedido/Ingeniería Tercerizada con sus
+  // propias migraciones pendientes, ver CLAUDE.md 8.3/15.9).
   EVALUACIONES_LIST = ev.error ? [] : (ev.data || []);
+  HISTORICO_TOTALES = ht.error ? [] : (ht.data || []);
+  HISTORICO_DETALLE = hd.error ? [] : (hd.data || []);
   if (!GRUPO_ACTUAL_ID || !GRUPOS.some(x => x.id === GRUPO_ACTUAL_ID)) GRUPO_ACTUAL_ID = GRUPOS[0]?.id || null;
 }
 
@@ -599,14 +608,34 @@ function calcularEvaluaciones() {
     entry.ordenesEvaluadas.add(ev.orden_compra);
   }
 
+  // Historial real 2014-2025 (Excel migrado, ver CLAUDE.md 16.10) — un
+  // resumen agregado por proveedor (no entrega por entrega, serían miles
+  // de filas sin detalle útil) que extiende el denominador de calidad.
+  // Un proveedor que solo tiene historial y ninguna OC/evaluación
+  // reciente igual tiene que aparecer en la lista — por eso se asegura
+  // la entrada acá, no solo donde ya hay datos en vivo.
+  const historicoPorProveedor = new Map(HISTORICO_TOTALES.filter(h => h.proveedor_id).map(h => [h.proveedor_id, h]));
+  for (const h of HISTORICO_TOTALES) {
+    if (!h.proveedor_id) continue;
+    get(h.proveedor_id, PROVEEDORES.find(p => p.id === h.proveedor_id)?.nombre);
+  }
+  const detalleHistoricoPorProveedor = new Map();
+  for (const d of HISTORICO_DETALLE) {
+    if (!d.proveedor_id) continue;
+    if (!detalleHistoricoPorProveedor.has(d.proveedor_id)) detalleHistoricoPorProveedor.set(d.proveedor_id, []);
+    detalleHistoricoPorProveedor.get(d.proveedor_id).push(d);
+  }
+
   const resultado = [];
   for (const [id, info] of porProveedor) {
-    const totalCalidad = info.entregas.size;
-    const rechazos = info.evaluaciones.filter(e => e.resultado === 'RECHAZADO').length;
-    const conDesvioMayor = info.evaluaciones.filter(e => e.resultado === 'APROBADO_CON_DESVIO').length;
+    const hist = historicoPorProveedor.get(id);
+    const totalCalidad = info.entregas.size + (hist?.total_entregas || 0);
+    const rechazos = info.evaluaciones.filter(e => e.resultado === 'RECHAZADO').length + (hist?.rechazadas || 0);
+    const conDesvioMayor = info.evaluaciones.filter(e => e.resultado === 'APROBADO_CON_DESVIO').length + (hist?.aprobadas_con_desvio || 0);
     // Desvío básico: OC con alguna línea "Cerrada sin recibir" que el
     // usuario todavía no evaluó a mano — si ya la evaluó, esa evaluación
     // manda y no se cuenta también acá (ver nota arriba de la función).
+    // Sin equivalente histórico: el Excel viejo no distinguía este caso.
     const basicosSinEvaluar = [...info.ocsCerradasSinRecibir.entries()].filter(([orden]) => !info.ordenesEvaluadas.has(orden));
     const conDesvioBasico = basicosSinEvaluar.length;
     const desvioEfectivo = conDesvioMayor + conDesvioBasico * PESO_DESVIO_BASICO;
@@ -621,8 +650,10 @@ function calcularEvaluaciones() {
       proveedorId: id, nombre: info.nombre,
       totalCalidad, rechazos, conDesvioMayor, conDesvioBasico, apPct, rPct, desvioPct, tieneCalidad,
       clasificacion,
+      totalHistorico: hist?.total_entregas || 0,
       evaluaciones: [...info.evaluaciones].sort((a, b) => (b.creado_en || '').localeCompare(a.creado_en || '')),
       desviosBasicos: basicosSinEvaluar.map(([orden, fecha]) => ({ orden_compra: orden, fecha })).sort((a, b) => (b.fecha || '').localeCompare(a.fecha || '')),
+      detalleHistorico: (detalleHistoricoPorProveedor.get(id) || []).slice().sort((a, b) => (b.fecha || '').localeCompare(a.fecha || '')),
     });
   }
   resultado.sort((a, b) => ORDEN_CLASE_EVAL_ORDENAR[a.clasificacion] - ORDEN_CLASE_EVAL_ORDENAR[b.clasificacion] || a.nombre.localeCompare(b.nombre, 'es'));
@@ -647,19 +678,28 @@ function filaEvaluacion(f) {
         <div>Fecha: <strong>${d.fecha ? fmt(d.fecha) : '–'}</strong></div>
         <div style="color:var(--muted)">Motivo: Cerrada en Tango sin recibir lo pedido — detectado solo, sin cargar nada. Si corresponde un reclamo formal, marcala a mano desde Órdenes de Compra ("⚠️ Evaluar")</div>
       </div>`);
-  const detalleReclamos = (reclamosManuales.length || desviosBasicos.length)
-    ? reclamosManuales.join('') + desviosBasicos.join('')
+  // Historial real 2014-2025, migrado del Excel que Compras llevaba a
+  // mano fuera del tablero (ver CLAUDE.md 16.10) — mismo formato visual
+  // que un reclamo manual, marcado aparte para que quede claro el origen.
+  const reclamosHistoricos = f.detalleHistorico.map(d => `<div class="oc-linea">
+        <div class="oc-linea-desc">${escAttr(d.oc_ref || 'Sin referencia')}${d.proveedor_nombre_excel ? ` — ${escAttr(d.proveedor_nombre_excel)}` : ''}</div>
+        <div>Resultado: <span class="badge ${d.resultado === 'RECHAZADO' ? 'vencido' : 'porvencer'}">📋 Histórico — ${d.resultado === 'RECHAZADO' ? 'Rechazado' : 'Aprobado con desvío'}</span></div>
+        <div>Fecha: <strong>${d.fecha ? fmt(d.fecha) : '–'}</strong></div>
+        <div>Observación: ${escAttr(d.observacion || '–')}</div>
+      </div>`);
+  const detalleReclamos = (reclamosManuales.length || desviosBasicos.length || reclamosHistoricos.length)
+    ? reclamosManuales.join('') + desviosBasicos.join('') + reclamosHistoricos.join('')
     : '<div style="color:var(--muted);padding:8px">Sin reclamos cargados</div>';
 
   const detCalidad = f.tieneCalidad
-    ? `${fmtPctEval(f.apPct)} aprobado · ${fmtPctEval(f.rPct)} rechazado${f.conDesvioMayor ? ` · ${f.conDesvioMayor} con desvío mayor` : ''}${f.conDesvioBasico ? ` · ${f.conDesvioBasico} con desvío básico (auto)` : ''} (${f.totalCalidad} entregas)`
+    ? `${fmtPctEval(f.apPct)} aprobado · ${fmtPctEval(f.rPct)} rechazado${f.conDesvioMayor ? ` · ${f.conDesvioMayor} con desvío mayor` : ''}${f.conDesvioBasico ? ` · ${f.conDesvioBasico} con desvío básico (auto)` : ''} (${f.totalCalidad} entregas${f.totalHistorico ? `, incluye ${f.totalHistorico} históricas 2014-2025` : ''})`
     : f.totalCalidad ? `Insuficiente (${f.totalCalidad}/${MIN_ENTREGAS_EVALUACION})` : 'Sin datos';
 
   return `<tr class="oc-row" tabindex="0" aria-expanded="false">
     <td><span class="oc-chevron" aria-hidden="true">▸</span> ${escAttr(f.nombre)}</td>
     <td><span class="badge ${CLASE_EVAL_BADGE[f.clasificacion]}">${CLASE_EVAL_LABEL[f.clasificacion]}</span></td>
     <td>${detCalidad}</td>
-    <td>${f.evaluaciones.length + f.desviosBasicos.length}</td>
+    <td>${f.evaluaciones.length + f.desviosBasicos.length + f.detalleHistorico.length}</td>
   </tr>
   <tr class="oc-detail" style="display:none"><td colspan="4">${detalleReclamos}</td></tr>`;
 }
