@@ -568,7 +568,13 @@ function claseCalidadDe(apPct, rPct) {
   return 'NO_APTO';
 }
 
-function calcularEvaluaciones() {
+// anioFiltro: null/undefined = acumulado de todos los años (default, ver
+// CLAUDE.md 16.10 — pedido explícito del usuario); un año puntual (número
+// o string "2024") aísla ESE año solo, en vivo y en el histórico migrado,
+// para poder comparar años o revisar uno en particular sin perder el
+// acumulado de siempre.
+function calcularEvaluaciones(anioFiltro) {
+  const anio = anioFiltro ? String(anioFiltro) : null;
   // Denominador de calidad: toda OC con algo recibido, por proveedor —
   // mismo criterio que estadoOC()/agruparPorOrden() en oc.js (duplicado
   // a propósito entre módulos, ver CLAUDE.md sección 11). Una OC
@@ -577,6 +583,7 @@ function calcularEvaluaciones() {
   const ocPorOrden = new Map();
   for (const l of OC_LINEAS) {
     if (!l.orden_compra) continue;
+    if (anio && l.fecha?.slice(0, 4) !== anio) continue;
     if (!ocPorOrden.has(l.orden_compra)) ocPorOrden.set(l.orden_compra, { proveedor_cod: l.proveedor_cod, fecha: l.fecha, algunaRecibida: false, algunaCerradaSinRecibir: false });
     const g = ocPorOrden.get(l.orden_compra);
     if ((l.cant_recibida || 0) > 0) g.algunaRecibida = true;
@@ -602,6 +609,7 @@ function calcularEvaluaciones() {
   }
   for (const ev of EVALUACIONES_LIST) {
     if (!ev.proveedor_id) continue;
+    if (anio && ev.creado_en?.slice(0, 4) !== anio) continue;
     const entry = get(ev.proveedor_id, ev.proveedor_nombre);
     entry.entregas.add(ev.orden_compra);
     entry.evaluaciones.push(ev);
@@ -609,18 +617,30 @@ function calcularEvaluaciones() {
   }
 
   // Historial real 2014-2025 (Excel migrado, ver CLAUDE.md 16.10) — un
-  // resumen agregado por proveedor (no entrega por entrega, serían miles
-  // de filas sin detalle útil) que extiende el denominador de calidad.
-  // Un proveedor que solo tiene historial y ninguna OC/evaluación
-  // reciente igual tiene que aparecer en la lista — por eso se asegura
-  // la entrada acá, no solo donde ya hay datos en vivo.
-  const historicoPorProveedor = new Map(HISTORICO_TOTALES.filter(h => h.proveedor_id).map(h => [h.proveedor_id, h]));
-  for (const h of HISTORICO_TOTALES) {
+  // resumen agregado por proveedor Y AÑO (no entrega por entrega, serían
+  // miles de filas sin detalle útil) que extiende el denominador de
+  // calidad. Con "Todos los años" (anio=null) se suman todos los años de
+  // cada proveedor; con un año puntual, solo ESE año. Un proveedor que
+  // solo tiene historial y ninguna OC/evaluación reciente igual tiene que
+  // aparecer en la lista — por eso se asegura la entrada acá, no solo
+  // donde ya hay datos en vivo.
+  const historicoFiltrado = anio ? HISTORICO_TOTALES.filter(h => String(h.anio) === anio) : HISTORICO_TOTALES;
+  const historicoPorProveedor = new Map();
+  for (const h of historicoFiltrado) {
     if (!h.proveedor_id) continue;
-    get(h.proveedor_id, PROVEEDORES.find(p => p.id === h.proveedor_id)?.nombre);
+    if (!historicoPorProveedor.has(h.proveedor_id)) {
+      historicoPorProveedor.set(h.proveedor_id, { total_entregas: 0, aprobadas: 0, rechazadas: 0, aprobadas_con_desvio: 0 });
+      get(h.proveedor_id, PROVEEDORES.find(p => p.id === h.proveedor_id)?.nombre);
+    }
+    const acc = historicoPorProveedor.get(h.proveedor_id);
+    acc.total_entregas += h.total_entregas || 0;
+    acc.aprobadas += h.aprobadas || 0;
+    acc.rechazadas += h.rechazadas || 0;
+    acc.aprobadas_con_desvio += h.aprobadas_con_desvio || 0;
   }
+  const detalleHistoricoFiltrado = anio ? HISTORICO_DETALLE.filter(d => String(d.anio) === anio) : HISTORICO_DETALLE;
   const detalleHistoricoPorProveedor = new Map();
-  for (const d of HISTORICO_DETALLE) {
+  for (const d of detalleHistoricoFiltrado) {
     if (!d.proveedor_id) continue;
     if (!detalleHistoricoPorProveedor.has(d.proveedor_id)) detalleHistoricoPorProveedor.set(d.proveedor_id, []);
     detalleHistoricoPorProveedor.get(d.proveedor_id).push(d);
@@ -653,7 +673,7 @@ function calcularEvaluaciones() {
       totalHistorico: hist?.total_entregas || 0,
       evaluaciones: [...info.evaluaciones].sort((a, b) => (b.creado_en || '').localeCompare(a.creado_en || '')),
       desviosBasicos: basicosSinEvaluar.map(([orden, fecha]) => ({ orden_compra: orden, fecha })).sort((a, b) => (b.fecha || '').localeCompare(a.fecha || '')),
-      detalleHistorico: (detalleHistoricoPorProveedor.get(id) || []).slice().sort((a, b) => (b.fecha || '').localeCompare(a.fecha || '')),
+      detalleHistorico: (detalleHistoricoPorProveedor.get(id) || []).slice().sort((a, b) => (b.fecha || String(b.anio || 0)).localeCompare(a.fecha || String(a.anio || 0))),
     });
   }
   resultado.sort((a, b) => ORDEN_CLASE_EVAL_ORDENAR[a.clasificacion] - ORDEN_CLASE_EVAL_ORDENAR[b.clasificacion] || a.nombre.localeCompare(b.nombre, 'es'));
@@ -684,7 +704,7 @@ function filaEvaluacion(f) {
   const reclamosHistoricos = f.detalleHistorico.map(d => `<div class="oc-linea">
         <div class="oc-linea-desc">${escAttr(d.oc_ref || 'Sin referencia')}${d.proveedor_nombre_excel ? ` — ${escAttr(d.proveedor_nombre_excel)}` : ''}</div>
         <div>Resultado: <span class="badge ${d.resultado === 'RECHAZADO' ? 'vencido' : 'porvencer'}">📋 Histórico — ${d.resultado === 'RECHAZADO' ? 'Rechazado' : 'Aprobado con desvío'}</span></div>
-        <div>Fecha: <strong>${d.fecha ? fmt(d.fecha) : '–'}</strong></div>
+        <div>Fecha: <strong>${d.fecha ? fmt(d.fecha) : (d.anio ? `Año ${d.anio}` : '–')}</strong></div>
         <div>Observación: ${escAttr(d.observacion || '–')}</div>
       </div>`);
   const detalleReclamos = (reclamosManuales.length || desviosBasicos.length || reclamosHistoricos.length)
@@ -692,7 +712,7 @@ function filaEvaluacion(f) {
     : '<div style="color:var(--muted);padding:8px">Sin reclamos cargados</div>';
 
   const detCalidad = f.tieneCalidad
-    ? `${fmtPctEval(f.apPct)} aprobado · ${fmtPctEval(f.rPct)} rechazado${f.conDesvioMayor ? ` · ${f.conDesvioMayor} con desvío mayor` : ''}${f.conDesvioBasico ? ` · ${f.conDesvioBasico} con desvío básico (auto)` : ''} (${f.totalCalidad} entregas${f.totalHistorico ? `, incluye ${f.totalHistorico} históricas 2014-2025` : ''})`
+    ? `${fmtPctEval(f.apPct)} aprobado · ${fmtPctEval(f.rPct)} rechazado${f.conDesvioMayor ? ` · ${f.conDesvioMayor} con desvío mayor` : ''}${f.conDesvioBasico ? ` · ${f.conDesvioBasico} con desvío básico (auto)` : ''} (${f.totalCalidad} entregas${f.totalHistorico ? `, incluye ${f.totalHistorico} del histórico migrado` : ''})`
     : f.totalCalidad ? `Insuficiente (${f.totalCalidad}/${MIN_ENTREGAS_EVALUACION})` : 'Sin datos';
 
   return `<tr class="oc-row" tabindex="0" aria-expanded="false">
@@ -704,8 +724,30 @@ function filaEvaluacion(f) {
   <tr class="oc-detail" style="display:none"><td colspan="4">${detalleReclamos}</td></tr>`;
 }
 
+// Años disponibles para el selector: unión de los que aportan datos en
+// vivo (OC recibidas, evaluaciones manuales) y los del historial migrado
+// — así el selector siempre ofrece exactamente los años con algo para
+// mostrar, nunca años vacíos ni le falta ninguno con datos reales.
+function poblarFiltroAnioEvaluacion() {
+  const sel = document.getElementById('pve2_f_anio');
+  if (!sel) return;
+  const yaElegido = sel.dataset.tocado === '1';
+  const cur = sel.value;
+  const anios = new Set();
+  for (const l of OC_LINEAS) { const a = l.fecha?.slice(0, 4); if (a) anios.add(a); }
+  for (const ev of EVALUACIONES_LIST) { const a = ev.creado_en?.slice(0, 4); if (a) anios.add(a); }
+  for (const h of HISTORICO_TOTALES) { if (h.anio) anios.add(String(h.anio)); }
+  const lista = [...anios].sort().reverse();
+  sel.innerHTML = '<option value="">Todos los años (acumulado)</option>' + lista.map(a => `<option value="${a}">${a}</option>`).join('');
+  if (yaElegido && (cur === '' || lista.includes(cur))) sel.value = cur;
+  // sin "else": el default siempre es "Todos" (acumulado) — a diferencia
+  // de Órdenes de Compra, acá no conviene arrancar en el año vigente.
+}
+
 function renderEvaluacion() {
-  const todas = calcularEvaluaciones();
+  poblarFiltroAnioEvaluacion();
+  const anioSel = document.getElementById('pve2_f_anio')?.value || null;
+  const todas = calcularEvaluaciones(anioSel);
   const setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
   setTxt('pve2_k_aptoa', todas.filter(f => f.clasificacion === 'APTO_A').length);
   setTxt('pve2_k_aptob', todas.filter(f => f.clasificacion === 'APTO_B').length);
@@ -718,7 +760,7 @@ function renderEvaluacion() {
   const tb = document.getElementById('t-prov-evaluacion');
   if (!tb) return;
   tb.innerHTML = filas.length ? filas.map(filaEvaluacion).join('')
-    : '<tr><td colspan="4" style="text-align:center;padding:18px;color:var(--muted)">Sin proveedores para evaluar todavía</td></tr>';
+    : `<tr><td colspan="4" style="text-align:center;padding:18px;color:var(--muted)">Sin proveedores para evaluar ${anioSel ? `en ${anioSel}` : 'todavía'}</td></tr>`;
 }
 
 function renderSeccion(secId) {
@@ -769,6 +811,7 @@ export function init() {
   document.getElementById('fPROVEEDOR')?.addEventListener('submit', guardarProveedor);
   document.getElementById('fCONTACTO')?.addEventListener('submit', guardarContacto);
   document.getElementById('pve2_f_q')?.addEventListener('input', renderEvaluacion);
+  document.getElementById('pve2_f_anio')?.addEventListener('change', e => { e.target.dataset.tocado = '1'; renderEvaluacion(); });
   initExpandCollapse('t-prov-grupos'); initExpandCollapse('t-prov-directorio'); initExpandCollapse('t-prov-evaluacion');
   window.proveedores = { abrirProveedor, eliminarProveedor, abrirContacto, eliminarContacto, incorporarDetectado, quitarDeGrupo };
 }

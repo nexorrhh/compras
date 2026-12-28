@@ -1107,14 +1107,17 @@
 <!-- ============ PROVEEDORES — EVALUACIÓN DE DESEMPEÑO (PG-7.03) ============ -->
 <div class="sec" id="s-prov-evaluacion">
   <div class="ptitle">Proveedores — Evaluación de desempeño</div>
-  <div class="psub">Clasificación según PG-7.03 (ISO 9001), por cumplimiento de calidad — se marca una OC desde Órdenes de Compra (botón "⚠️ Evaluar esta OC") solo cuando tuvo un problema real; sin marcar cuenta como "salió bien". Necesita al menos 3 entregas para clasificar. El cumplimiento de fecha de entrega no se evalúa acá — ver nota en CLAUDE.md sección 16.3.</div>
+  <div class="psub">Clasificación según PG-7.03 (ISO 9001), por cumplimiento de calidad — se marca una OC desde Órdenes de Compra (botón "⚠️ Evaluar esta OC") solo cuando tuvo un problema real; sin marcar cuenta como "salió bien". Necesita al menos 3 entregas para clasificar. El cumplimiento de fecha de entrega no se evalúa acá — ver nota en CLAUDE.md sección 16.3. Por defecto se ve el acumulado de todos los años (incluye el historial 2007-2025 migrado, ver sección 16.10); elegí un año puntual en el selector para comparar o revisar solo ese período.</div>
   <div class="kpi-grid">
     <div class="kpi"><div class="kpi-val text-green" id="pve2_k_aptoa">–</div><div class="kpi-lbl">Apto A</div></div>
     <div class="kpi"><div class="kpi-val text-yellow" id="pve2_k_aptob">–</div><div class="kpi-lbl">Apto B</div></div>
     <div class="kpi"><div class="kpi-val text-red" id="pve2_k_noapto">–</div><div class="kpi-lbl">No apto</div></div>
     <div class="kpi"><div class="kpi-val" id="pve2_k_insuf">–</div><div class="kpi-lbl">Datos insuficientes</div></div>
   </div>
-  <div class="filters"><input id="pve2_f_q" placeholder="Buscar proveedor..."></div>
+  <div class="filters">
+    <input id="pve2_f_q" placeholder="Buscar proveedor...">
+    <select id="pve2_f_anio"><option value="">Todos los años (acumulado)</option></select>
+  </div>
   <div class="tw"><table>
     <thead><tr><th>Proveedor</th><th>Clasificación</th><th>Calidad</th><th>Reclamos</th></tr></thead>
     <tbody id="t-prov-evaluacion"></tbody>

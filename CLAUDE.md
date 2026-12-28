@@ -4208,28 +4208,35 @@ Con esto, el tema queda cerrado del lado del contenido — solo falta que el usu
 historial en el pie de los dos documentos, revise una última vez en Word, y los apruebe/firme formalmente
 junto con la hoja de baja de formularios.
 
-### 16.10 Historial real 2014-2025 migrado del Excel que Compras llevaba a mano
+### 16.10 Historial real migrado del Excel que Compras llevaba a mano, por año
 
 Pedido explícito del usuario (2026-12-23/28): "puedo pasar el Excel de las evaluaciones anteriores para
 que tomes de modo referencia o me pongas un historial de las evaluaciones para evaluar de forma más
 completa" — tras sacar el eje de fecha (ver 16.3), Evaluación de Proveedores arrancaba desde cero el
 2026-12-18, con apenas 4 evaluaciones manuales cargadas. El usuario pasó
 `EVALUACION DE  PROVEEDORES GENERAL AL 31-12-25.xls` — el **F-43/F-58 real** que Compras viene llevando
-a mano desde 2014, por fuera del tablero (distinto del F-92 que se había revisado antes, sección 16.1,
-que solo llegaba hasta 2022 y nunca registraba las entregas que salían bien).
+a mano desde hace más de una década, por fuera del tablero (distinto del F-92 que se había revisado
+antes, sección 16.1, que solo llegaba hasta 2022 y nunca registraba las entregas que salían bien).
 
-**Qué tiene el archivo** (verificado antes de tocar nada): hoja "F43 datos", **10.908 filas reales**
-(2014-2026), una por entrega — proveedor (texto libre), O.C./N.P., fecha solicitada, fecha real, y el
-veredicto de calidad (**Aprobó** / **Rechazó** / **Ap. c/desv**, 10.743/129/25 respectivamente). Hojas
-"F58 evaluación 2019" a "2025": la clasificación Apto A/B/No apto ya calculada a mano, proveedor por
-proveedor, año por año, con el **mismo criterio exacto** que ya tiene PG-7.03/el tablero (AP 100-70%
-R≤5% → Apto A, etc.) — confirma que la metodología del procedimiento no es nueva, se venía aplicando
-igual, solo que fuera de sistema.
+**Qué tiene el archivo** (verificado antes de tocar nada): hoja "F43 datos", **10.908 filas reales**, una
+por entrega — proveedor (texto libre), O.C./N.P., fecha solicitada, fecha real (mezcla fechas en serial
+de Excel y como texto `dd/mm/aaaa` según la época de carga — el parseo contempla ambos formatos), y el
+veredicto de calidad (**Aprobó** / **Rechazó** / **Ap. c/desv**). Hojas "F58 evaluación 2019" a "2025": la
+clasificación Apto A/B/No apto ya calculada a mano, proveedor por proveedor, **año por año**, con el
+**mismo criterio exacto** que ya tiene PG-7.03/el tablero (AP 100-70% R≤5% → Apto A, etc.) — confirma que
+la metodología del procedimiento no es nueva, se venía aplicando igual, solo que fuera de sistema.
 
 **No se revive el eje de fecha** (decisión reconfirmada explícitamente antes de cargar nada, aunque el
-archivo sí tiene 11 años de cumplimiento de fecha real): se usa **solo el eje de calidad**
+archivo sí tiene cumplimiento de fecha real para cada entrega): se usa **solo el eje de calidad**
 (Aprobó/Rechazó/Ap. c/desv), consistente con 16.3 — la razón para sacar ese eje (factores fuera del
 control de Compras/proveedor) no cambia por tener más datos históricos de lo mismo.
+
+**Por año, no un total único de toda la vida** (ajustado tras una primera versión que sí colapsaba todo
+en un solo acumulado): el usuario señaló que necesitaba poder "ver un año particular" y "comparar años",
+no solo un total — justo lo que ya resolvían a mano las hojas F58 por año. Se preguntó explícitamente
+cómo tenía que comportarse la clasificación de acá en más y se eligió mantener el **acumulado de todos
+los años como vista por defecto** (no recomenzar de cero cada año) con un **selector de año** aparte para
+aislar uno puntual — ver "Dónde se ve" más abajo.
 
 **Cruce de nombres** (el Excel no trae código Tango, solo texto libre — 560 nombres distintos): se
 normalizó (mayúsculas, sin tildes/puntuación) y se cruzó contra `compras_proveedores.nombre`. No se
@@ -4238,7 +4245,7 @@ mismo criterio que mantiene `Excels/`/`Cotizar.xlsx` fuera del repo, ver secció
 proveedor por proveedor con sus rechazos reales queda solo en el propio tablero (Proveedores →
 Evaluación), no en este documento. Resultado del cruce, en números:
 - **~450 nombres con alta confianza** (exacto o variación de escritura clara entre el texto del Excel y
-  la razón social real) cubren el grueso de las ~10.900 filas.
+  la razón social real) cubren el grueso de las ~10.200 filas resueltas.
 - Un puñado de **casos con más de un candidato real posible** se resolvieron con criterio propio donde
   el riesgo era bajo (sin rechazos de por medio, o coincidencia de nombre inequívoca).
 - **Un pequeño grupo de apellidos sueltos, sin razón social, que concentran rechazos reales y coinciden
@@ -4252,24 +4259,36 @@ Evaluación), no en este documento. Resultado del cruce, en números:
   poco volumen) queda fuera del historial cargado — no afecta negativamente a ningún proveedor existente,
   solo significa que esas entregas viejas no suman al denominador de nadie.
 
-**Diseño: agregado por proveedor, no entrega por entrega** (ver
+**Diseño: agregado por proveedor Y AÑO, no entrega por entrega** (ver
 [`sql/038_proveedores_evaluacion_historico.sql`](sql/038_proveedores_evaluacion_historico.sql)): cargar
 las 10.908 filas una por una no tendría sentido — la inmensa mayoría son "salió bien", sin ningún detalle
 útil para mostrar. Dos tablas:
-- `compras_proveedores_evaluacion_historico_totales` — **una fila por proveedor** (total de entregas,
-  aprobadas, rechazadas, con desvío) — alimenta el **denominador** del % de calidad en
-  `calcularEvaluaciones()` (`js/modules/proveedores.js`), sumado al que ya aporta `compras_oc_lineas`
-  para lo reciente.
+- `compras_proveedores_evaluacion_historico_totales` — **una fila por proveedor y año** (total de
+  entregas, aprobadas, rechazadas, con desvío ese año), PK compuesta `(proveedor_id, anio)` — alimenta el
+  **denominador** del % de calidad en `calcularEvaluaciones(anioFiltro)` (`js/modules/proveedores.js`):
+  con "Todos los años" se suman todos los años de cada proveedor (igual que antes); con un año puntual,
+  solo ese año — sumado, en cualquiera de los dos casos, a lo que ya aporta `compras_oc_lineas` para lo
+  reciente, filtrado también por año cuando corresponde.
 - `compras_proveedores_evaluacion_historico_detalle` — **una fila por entrega con problema** (137 en
-  total, Rechazado o Aprobado con desvío) — se muestra en el detalle de cada proveedor junto a los
-  reclamos manuales y al desvío básico automático, marcada con el badge "📋 Histórico" para distinguir el
-  origen. Sin `orden_compra` como PK (el Excel viejo mezcla números de OC reales, contratos y
-  referencias de OT, no todos únicos) — tiene su propio `id` autoincremental.
+  total, Rechazado o Aprobado con desvío), con su propia columna `anio` (independiente de `fecha`: una
+  entrega vieja puede tener año conocido sin fecha exacta) — se muestra en el detalle de cada proveedor
+  junto a los reclamos manuales y al desvío básico automático, marcada con el badge "📋 Histórico". Sin
+  `orden_compra` como PK (el Excel viejo mezcla números de OC reales, contratos y referencias de OT, no
+  todos únicos) — tiene su propio `id` autoincremental.
+
+**Dónde se ve**: Proveedores → Evaluación suma un selector de año (`pve2_f_anio`,
+`poblarFiltroAnioEvaluacion()`) al lado del buscador — poblado con la unión de años que tienen algún dato
+real (OC recibidas, evaluaciones manuales, historial migrado), nunca años vacíos. **"Todos los años
+(acumulado)" es el default** (a diferencia del filtro de año de Órdenes de Compra, que sí arranca en el
+año vigente — acá no corresponde, el usuario pidió explícitamente mantener el acumulado como vista
+principal). Elegir un año puntual recalcula `calcularEvaluaciones()` con ese filtro: KPIs, clasificación,
+% de calidad y el detalle de reclamos (manuales + históricos) quedan acotados a ese año solo — un
+proveedor sin ninguna entrega ese año directamente no aparece en la lista.
 
 **El desvío básico automático ("Cerrada sin recibir", sección 16.2) no tiene equivalente histórico** — el
 sistema viejo no distinguía ese caso, así que el historial migrado solo suma al eje de calidad
 Aprobó/Rechazó/Ap. c/desv, nunca a `conDesvioBasico`. El detalle de cada proveedor en pantalla muestra
-cuántas de sus entregas son históricas ("123 entregas, incluye 98 históricas 2014-2025") para que quede
+cuántas de sus entregas (dentro del año o acumulado elegido) son del histórico migrado, para que quede
 claro de un vistazo cuánto pesa el archivo migrado frente a lo cargado desde diciembre de 2026.
 
 ## 17. Decisiones abiertas (TBD)
@@ -4528,7 +4547,7 @@ Ya decidido al retirar el eje de fecha de Evaluación de Proveedores y revisar P
   citó F-32/F-33/F-73/F-03 (solo F-92) — esa correspondencia era una inferencia propia, no algo real del
   documento.
 
-Ya decidido al migrar el historial real 2014-2025 a Evaluación de Proveedores (2026-12-28):
+Ya decidido al migrar el historial real a Evaluación de Proveedores (2026-12-28):
 - [x] Se carga como historial real (no solo de referencia) — ver 16.10 para el detalle completo del
   cruce de nombres, qué quedó adentro/afuera, y el diseño de las dos tablas nuevas.
 - [x] No se revive el eje de fecha aunque el Excel migrado lo tenga completo — la razón por la que se
@@ -4537,6 +4556,9 @@ Ya decidido al migrar el historial real 2014-2025 a Evaluación de Proveedores (
   quedaron explícitamente afuera de esta carga por ambigüedad de nombre — pendiente que el usuario
   confirme a qué proveedor real corresponde cada uno (detalle en el chat de esa sesión, no en este
   archivo público).
+- [x] **Ajustado el mismo día**: la primera versión guardaba un único total de toda la vida por
+  proveedor — el usuario pidió poder ver/comparar años puntuales, ver 16.10. Se rediseñó por
+  `(proveedor_id, año)` con un selector en pantalla, acumulado de todos los años como default.
 
 - [ ] Evaluación de Proveedores: confirmar con el usuario, fuera de este documento (son apellidos
   sueltos con rechazos reales y candidatos ambiguos en el catálogo), a qué proveedor real corresponde
@@ -4692,10 +4714,11 @@ Ya decidido al migrar el historial real 2014-2025 a Evaluación de Proveedores (
     `compras_proveedores_evaluaciones` para Evaluación de Proveedores (ver sección 16) (**ya corrida** —
     confirmado, ya hay evaluaciones reales cargadas desde el 18/12).
 37. Correr [`sql/038_proveedores_evaluacion_historico.sql`](sql/038_proveedores_evaluacion_historico.sql) —
-    crea `compras_proveedores_evaluacion_historico_totales` y `_detalle` para el historial real 2014-2025
-    migrado del Excel (ver sección 16.10) (**todavía falta correr en la base real** — hasta que se corra,
+    crea `compras_proveedores_evaluacion_historico_totales` y `_detalle` para el historial real migrado
+    del Excel, por año (ver sección 16.10) (**todavía falta correr en la base real** — hasta que se corra,
     Evaluación de Proveedores sigue funcionando igual que antes, solo que sin el historial migrado; en
-    cuanto esté corrida, avisar para cargar las 438 filas de totales + 137 de detalle ya preparadas).
+    cuanto esté corrida, avisar para cargar las 1.506 filas de totales (por proveedor y año) + 137 de
+    detalle ya preparadas).
 38. Probar el circuito completo: pedir vehículo (solicitud.html) → aprobar y asignar (index.html) →
    registrar salida/retorno (porteria.html) → ver el movimiento reflejado en el dashboard.
 39. Evaluar RLS (Row Level Security) en las tablas `compras_*` — hoy cualquiera con el link de
